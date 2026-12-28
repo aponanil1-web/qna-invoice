@@ -1,0 +1,14 @@
+services:
+  invoice-portal:
+    build: .
+    image: ghcr.io/aponanil1-web/qna-invoice:latest
+    container_name: invoice-portal
+    restart: unless-stopped
+    environment:
+      PORT: "8088"
+      DATABASE_URL: "postgresql://qna_invoice:REPLACE_WITH_DB_PASSWORD@192.168.100.246:5432/qna_invoice"
+      ADMIN_USER: "admin"
+      ADMIN_PASSWORD: "REPLACE_WITH_ADMIN_PASSWORD"
+      SESSION_SECRET: "REPLACE_WITH_LONG_RANDOM_STRING"
+    ports:
+      - "8088:8088"
