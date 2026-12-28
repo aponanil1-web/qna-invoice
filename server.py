@@ -375,27 +375,33 @@ PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Invoice Portal</title>
 <style>
-:root{--bg:#f7f4ee;--card:#fdfbf7;--raised:#efe9df;--ink:#1f1b16;--ink2:#5e554a;--muted:#7b7266;
---line:rgba(31,27,22,.12);--accent:#14532d;--accent-ink:#fff;--danger:#b3261e;--r:10px}
-body[data-portal=hulkenstein]{--accent:#15803d}
-body[data-portal=qna]{--accent:#1c1917}
+:root{--bg:#0b0d0c;--card:#141716;--raised:#1c201e;--ink:#f2f4f2;--ink2:#b7beb9;--muted:#8a938d;
+--line:rgba(255,255,255,.09);--accent:#22c55e;--accent-ink:#06130a;--danger:#f87171;--r:12px}
+body[data-portal=hulkenstein]{--accent:#22c55e}
+body[data-portal=qna]{--accent:#e7e5e4;--accent-ink:#111}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
 font:16px/1.55 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
-.wrap{max-width:880px;margin:0 auto;padding:16px 16px 64px}
-header{padding:18px 0 14px;border-bottom:2px solid var(--ink);display:flex;gap:16px;align-items:center}
-header .logo{height:56px;width:auto;max-width:150px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px 64px;display:grid;grid-template-columns:230px 1fr;gap:0 32px}
+.side{position:sticky;top:0;height:100vh;padding:22px 0;border-right:1px solid var(--line);display:flex;flex-direction:column}
+.main{min-width:0;padding-top:8px}
+@media(max-width:820px){.wrap{grid-template-columns:1fr}.side{position:static;height:auto;border-right:0;padding:14px 0 0}}
+header{padding:6px 18px 18px 0;display:block}
+header .logo{height:52px;width:auto;max-width:160px;object-fit:contain;background:#fff;border-radius:8px;padding:5px}
 header .hmain{flex:1;min-width:0}
 .who{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:14px}
 .who select{padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);font:inherit;min-height:44px}
 .role{background:var(--raised);border-radius:999px;padding:2px 10px;font-size:12.5px;color:var(--ink2)}
 @media(max-width:560px){header .logo{height:44px;max-width:110px}header h1{font-size:21px}}
-header h1{font-size:26px;margin:0;font-weight:600;letter-spacing:.01em}
+header h1{font-size:19px;margin:12px 0 0;font-weight:600;letter-spacing:.01em}
 header p{margin:2px 0 0;color:var(--ink2);font-size:13.5px}
-nav{display:flex;gap:4px;margin:16px 0;overflow-x:auto;scrollbar-width:none}
+nav{display:flex;flex-direction:column;gap:2px;margin:18px 18px 0 0}
+.navlabel{font-size:11.5px;color:var(--muted);margin:14px 10px 6px}
+@media(max-width:820px){nav{flex-direction:row;overflow-x:auto;margin:12px 0}.navlabel{display:none}}
 nav::-webkit-scrollbar{display:none}
-nav button{flex:1;padding:12px 8px;border:1px solid var(--line);background:var(--card);
+nav button{text-align:left;padding:11px 12px;border:0;background:transparent;
 border-radius:var(--r);font:inherit;font-weight:500;color:var(--ink2);cursor:pointer;min-height:48px;white-space:nowrap;transition:background .18s,color .18s}
-nav button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+nav button.on{background:var(--raised);color:var(--ink)}
+nav button:hover{background:var(--raised);color:var(--ink)}
 label{display:block;font-size:13px;color:var(--ink2);margin:12px 0 4px}
 input,textarea{width:100%;padding:12px;border:1px solid var(--line);border-radius:var(--r);
 background:var(--card);font:inherit;font-size:16px;color:var(--ink);min-height:48px}
@@ -408,13 +414,23 @@ td{padding:6px;vertical-align:top}td input{padding:10px 8px;min-height:44px}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 td.amt{padding-top:16px;font-weight:500}
 .del{background:none;border:0;color:var(--danger);font-size:22px;cursor:pointer;min-width:44px;min-height:44px}
-.btn{display:inline-block;padding:13px 20px;border-radius:var(--r);border:1px solid var(--ink);
-background:var(--ink);color:#fff;font:inherit;font-weight:500;cursor:pointer;min-height:50px}
+.btn{display:inline-block;padding:13px 20px;border-radius:var(--r);border:1px solid var(--line);
+background:var(--raised);color:var(--ink);font:inherit;font-weight:500;cursor:pointer;min-height:50px;transition:background .18s}
 .btn.ghost{background:var(--card);color:var(--ink);border-color:var(--line)}
-.btn.green{background:var(--accent);border-color:var(--accent)}
+.btn.green{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
 .btn:active{transform:scale(.98)}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
-.totals{margin-top:20px;border-top:2px solid var(--ink);padding-top:12px}
+.totals{margin-top:20px;border-top:1px solid var(--line);padding-top:12px}
+.greet{font-size:clamp(28px,4.5vw,40px);font-weight:650;margin:18px 0 4px;letter-spacing:-.01em}
+.sub{color:var(--muted);margin:0 0 22px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:16px}
+.panel h2{font-size:16px;margin:0 0 14px;font-weight:600}
+.chart{display:flex;align-items:flex-end;gap:6px;height:140px;border-bottom:1px solid var(--line);padding-top:8px}
+.bar{flex:1;background:var(--accent);border-radius:4px 4px 0 0;min-height:3px;opacity:.85}
+.bar.zero{background:var(--raised)}
+.chartx{display:flex;gap:6px;color:var(--muted);font-size:11px;margin-top:6px}
+.chartx span{flex:1;text-align:center;overflow:hidden}
+.bigfig{font-size:clamp(30px,5vw,44px);font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 @media(max-width:700px){.totals{position:sticky;bottom:0;background:var(--bg);padding:10px 0 14px;z-index:5}}
 .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
 .kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px}
@@ -429,8 +445,8 @@ background:var(--ink);color:#fff;font:inherit;font-weight:500;cursor:pointer;min
 .inv .amt{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
 .inv .amt small{font-weight:400}
 .msg{padding:12px;border-radius:var(--r);margin:12px 0;display:none}
-.msg.err{display:block;background:#fbeae8;color:var(--danger)}
-.msg.ok{display:block;background:#e5f0e9;color:var(--accent)}
+.msg.err{display:block;background:rgba(248,113,113,.12);color:var(--danger)}
+.msg.ok{display:block;background:rgba(34,197,94,.12);color:#4ade80}
 footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid var(--line);padding-top:12px}
 #printArea{display:none}
 @media print{
@@ -451,21 +467,35 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
  .p-sign span{border-top:1px solid #000;padding-top:4px;width:200px;text-align:center}
 }
 </style></head><body><div class="wrap">
-<header><img class="logo" id="hLogo" alt="Portal logo">
+<aside class="side"><header><img class="logo" id="hLogo" alt="Portal logo">
 <div class="hmain"><h1 id="hTitle">Invoice</h1><p id="hAddr"></p><p id="hContact"></p>
 <div class="who"><span id="who"></span><span class="role" id="whoRole"></span>
 <select id="portalSwitch" aria-label="Switch portal" onchange="switchTo(this.value)"></select>
 <a href="/logout">Log out</a></div></div></header>
-<nav>
-<button id="tabNew" class="on" onclick="show('new')">New invoice</button>
+<nav><div class="navlabel">Menu</div>
+<button id="tabOverview" class="on" onclick="show('overview')">Overview</button>
+<button id="tabNew" onclick="show('new')">New invoice</button>
 <button id="tabList" onclick="show('list')">Invoices</button>
 <button id="tabReport" onclick="show('report')">Book report</button>
 <button id="tabUsers" onclick="show('users')" style="display:none">Users</button>
 <button id="tabSettings" onclick="show('settings')" style="display:none">Settings</button>
-</nav>
+</nav></aside>
+<main class="main">
 <div id="msg" class="msg"></div>
 
-<section id="viewNew">
+<section id="viewOverview">
+<div class="greet" id="greet">Welcome back</div>
+<p class="sub" id="ovSub"></p>
+<div class="kpis">
+<div class="kpi"><b id="ovSales">৳0</b><span>Sales this month</span></div>
+<div class="kpi"><b id="ovCount">0</b><span>Invoices this month</span></div>
+<div class="kpi"><b id="ovPcs">0</b><span>Pieces this month</span></div></div>
+<div class="panel"><h2>Last 14 days sales</h2><div class="chart" id="ovChart"></div>
+<div class="chartx" id="ovChartX"></div></div>
+<div class="panel"><h2>Recent invoices</h2><div id="ovRecent"></div></div>
+</section>
+
+<section id="viewNew" style="display:none">
 <div class="grid">
 <div><label>Memo no</label><input id="fMemo" type="number" inputmode="numeric"></div>
 <div><label>Date</label><input id="fDate" type="date"></div>
@@ -526,7 +556,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <div class="row"><button class="btn green" onclick="saveSettings()">Save header</button></div>
 </section>
 <footer>Invoice portal system · Design system: unslop by @heydamir</footer>
-</div>
+</main></div>
 <div id="printArea"></div>
 <script>
 let INVOICES=[],BOOKS=[],EDIT_ID=null,ME=null,PORTAL=null,HEADER=null;
@@ -540,10 +570,10 @@ async function api(path,opt){const r=await fetch(path,opt);
 async function loadAll(){const d=await api('/api/invoices?portal='+PORTAL);INVOICES=d.invoices;BOOKS=d.books;
  $('bookList').innerHTML=BOOKS.map(b=>`<option value="${esc(b.code)}">${esc(b.name)} — ৳${b.rate}</option>`).join('');}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-function show(v){['new','list','report','users','settings'].forEach(x=>{
+function show(v){['overview','new','list','report','users','settings'].forEach(x=>{
  $('view'+x[0].toUpperCase()+x.slice(1)).style.display=x===v?'':'none';
  $('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===v);});
- if(v==='list')renderList();if(v==='report')renderReport();if(v==='users')renderUsers();if(v==='settings')fillSettings();}
+ if(v==='overview')renderOverview();if(v==='list')renderList();if(v==='report')renderReport();if(v==='users')renderUsers();if(v==='settings')fillSettings();}
 function addRow(it={}){const tr=document.createElement('tr');
  tr.innerHTML=`<td><input class="c-code" list="bookList" value="${esc(it.code||'')}" autocomplete="off"></td>
  <td><input class="c-name" value="${esc(it.name||'')}" autocomplete="off"></td>
@@ -596,6 +626,25 @@ function openInvoice(id){const inv=INVOICES.find(i=>i.id===id);if(!inv)return;
  $('fMemo').value=inv.memoNo;$('fDate').value=inv.date;$('fName').value=inv.name;
  $('fCell').value=inv.cell;$('fAddr').value=inv.address;$('items').innerHTML='';
  inv.items.forEach(addRow);addRow();calc();show('new');}
+function renderOverview(){
+ $('greet').textContent='Welcome back, '+ME.username;
+ const now=new Date(),ym=now.toISOString().slice(0,7);
+ const month=INVOICES.filter(i=>i.date.slice(0,7)===ym);
+ $('ovSub').textContent=HEADER.name+' · '+now.toLocaleDateString('en-GB',{month:'long',year:'numeric'});
+ $('ovSales').textContent='৳'+fmt(month.reduce((a,i)=>a+i.total,0));
+ $('ovCount').textContent=month.length;
+ $('ovPcs').textContent=fmt(month.reduce((a,i)=>a+i.totalQty,0));
+ const days=[];for(let k=13;k>=0;k--){const d=new Date(now);d.setDate(now.getDate()-k);
+  const key=d.toISOString().slice(0,10);
+  days.push({key,label:d.getDate(),total:INVOICES.filter(i=>i.date===key).reduce((a,i)=>a+i.total,0)});}
+ const max=Math.max(...days.map(d=>d.total),1);
+ $('ovChart').innerHTML=days.map(d=>`<div class="bar${d.total?'':' zero'}" title="${d.key}: ৳${fmt(d.total)}" style="height:${Math.max(3,Math.round(d.total/max*100))}%"></div>`).join('');
+ $('ovChartX').innerHTML=days.map(d=>`<span>${d.label}</span>`).join('');
+ const recent=[...INVOICES].sort((a,b)=>b.memoNo-a.memoNo).slice(0,6);
+ $('ovRecent').innerHTML=recent.length?recent.map(i=>`<div class="inv" onclick="openInvoice('${i.id}')">
+  <div><b>Memo ${i.memoNo}</b> · ${esc(i.name)||'—'}<small>${i.date} · ${fmt(i.totalQty)} pcs</small></div>
+  <div class="amt">৳${fmt(i.total)}</div></div>`).join('')
+  :'<p style="color:var(--muted)">No invoices yet. Create the first one from New invoice.</p>';}
 function renderList(){const q=$('search').value.toLowerCase();
  const rows=INVOICES.filter(i=>!q||String(i.memoNo).includes(q)||
   i.name.toLowerCase().includes(q)||i.cell.includes(q))
@@ -663,29 +712,29 @@ function applyHeader(){document.body.dataset.portal=PORTAL;
 (async()=>{try{ME=await api('/api/me');PORTAL=ME.portal;HEADER=ME.header;
  if(ME.role==='admin'){$('tabUsers').style.display='';$('tabSettings').style.display='';}
  if(ME.role!=='admin')$('btnDel').remove();
- applyHeader();await loadAll();resetForm();}catch(e){msg(e.message);}})();
+ applyHeader();await loadAll();resetForm();renderOverview();}catch(e){msg(e.message);}})();
 </script></body></html>"""
 
 
 LOGIN = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Invoice Portal — Login</title>
-<style>body{margin:0;background:#f7f4ee;color:#1f1b16;font:15px/1.5 -apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+<style>body{margin:0;background:#0b0d0c;color:#f2f4f2;font:15px/1.5 -apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 .box{max-width:380px;margin:10vh auto;padding:24px}h1{font-size:24px;margin:0 0 4px}
-p{color:#5e554a;margin:0 0 16px}.portal{display:block;width:100%;text-align:left;padding:16px;margin:0 0 10px;
-border:1px solid rgba(31,27,22,.16);border-radius:10px;background:#fdfbf7;font:inherit;cursor:pointer;min-height:56px}
-.portal b{font-size:17px}.portal small{display:block;color:#7b7266}
+p{color:#8a938d;margin:0 0 16px}.portal{display:block;width:100%;text-align:left;padding:16px;margin:0 0 10px;
+border:1px solid rgba(255,255,255,.1);border-radius:14px;background:#141716;color:#f2f4f2;font:inherit;cursor:pointer;min-height:56px}
+.portal b{font-size:17px}.portal small{display:block;color:#8a938d}
 .portal{display:flex;gap:14px;align-items:center}
 .portal img{height:48px;width:72px;object-fit:contain;background:#fff;border-radius:6px;padding:3px}
 input{font-size:16px}
 button.go{cursor:pointer}button.go:active{transform:scale(.99)}
 .portal:focus-visible,input:focus,button.go:focus-visible{outline:2px solid #14532d;outline-offset:1px}
-.portal.on{border-color:#1d5c3f;outline:2px solid #1d5c3f}
-input{width:100%;box-sizing:border-box;padding:14px;margin:0 0 10px;border:1px solid rgba(31,27,22,.2);
-border-radius:10px;background:#fdfbf7;font:inherit;min-height:52px}
-button.go{width:100%;padding:14px;border:0;border-radius:10px;background:#1d5c3f;color:#fff;
-font:inherit;font-weight:600;min-height:52px}.err{color:#b3261e;min-height:22px}
-footer{color:#7b7266;font-size:12.5px;margin-top:28px}</style></head>
-<body><div class="box"><h1>Invoice portal</h1><p>Which portal do you want to log into?</p>
+.portal.on{border-color:#22c55e;outline:2px solid #22c55e}
+input{width:100%;box-sizing:border-box;padding:14px;margin:0 0 10px;border:1px solid rgba(255,255,255,.14);
+border-radius:10px;background:#141716;color:#f2f4f2;font:inherit;min-height:52px}
+button.go{width:100%;padding:14px;border:0;border-radius:10px;background:#22c55e;color:#06130a;
+font:inherit;font-weight:600;min-height:52px}.err{color:#f87171;min-height:22px}
+footer{color:#8a938d;font-size:12.5px;margin-top:28px}</style></head>
+<body><div class="box"><h1 style="font-size:32px">Welcome back</h1><p>Which portal do you want to log into?</p>
 <button class="portal" id="p-qna" onclick="pick('qna')"><img src="/logo/qna.png" alt="QNA Publication logo"><span><b>QNA Publication</b><small>Book invoices and memo</small></span></button>
 <button class="portal" id="p-hulkenstein" onclick="pick('hulkenstein')"><img src="/logo/hulkenstein.png" alt="Hulkenstein logo"><span><b>Hulkenstein</b><small>Company invoices and memo</small></span></button>
 <form id="f" style="display:none;margin-top:18px">
