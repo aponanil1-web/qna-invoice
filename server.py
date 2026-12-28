@@ -379,10 +379,10 @@ PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 --line:rgba(255,255,255,.09);--accent:#22c55e;--accent-ink:#06130a;--danger:#f87171;--r:12px}
 body[data-portal=hulkenstein]{--accent:#22c55e}
 body[data-portal=qna]{--accent:#e7e5e4;--accent-ink:#111}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
+*{box-sizing:border-box}html,body{overflow-x:clip}body{margin:0;background:var(--bg);color:var(--ink);
 font:16px/1.55 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
 .wrap{max-width:1180px;margin:0 auto;padding:0 20px 64px;display:grid;grid-template-columns:230px 1fr;gap:0 32px}
-.side{position:sticky;top:0;height:100vh;padding:22px 0;border-right:1px solid var(--line);display:flex;flex-direction:column}
+.side{position:sticky;top:0;height:100vh;overflow-y:auto;min-width:0;padding:22px 0;border-right:1px solid var(--line);display:flex;flex-direction:column}
 .main{min-width:0;padding-top:8px}
 @media(max-width:820px){.wrap{grid-template-columns:1fr}.side{position:static;height:auto;border-right:0;padding:14px 0 0}}
 header{padding:6px 18px 18px 0;display:block}
@@ -393,7 +393,9 @@ header .hmain{flex:1;min-width:0}
 .role{background:var(--raised);border-radius:999px;padding:2px 10px;font-size:12.5px;color:var(--ink2)}
 @media(max-width:560px){header .logo{height:44px;max-width:110px}header h1{font-size:21px}}
 header h1{font-size:19px;margin:12px 0 0;font-weight:600;letter-spacing:.01em}
-header p{margin:2px 0 0;color:var(--ink2);font-size:13.5px}
+header p{margin:2px 0 0;color:var(--ink2);font-size:13.5px;overflow-wrap:anywhere}
+.who a{color:var(--ink2);display:inline-flex;align-items:center;min-height:44px;padding:0 6px}
+select{color:var(--ink)}
 nav{display:flex;flex-direction:column;gap:2px;margin:18px 18px 0 0}
 .navlabel{font-size:11.5px;color:var(--muted);margin:14px 10px 6px}
 @media(max-width:820px){nav{flex-direction:row;overflow-x:auto;margin:12px 0}.navlabel{display:none}}
@@ -421,27 +423,35 @@ background:var(--raised);color:var(--ink);font:inherit;font-weight:500;cursor:po
 .btn:active{transform:scale(.98)}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
 .totals{margin-top:20px;border-top:1px solid var(--line);padding-top:12px}
-.greet{font-size:clamp(28px,4.5vw,40px);font-weight:650;margin:18px 0 4px;letter-spacing:-.01em}
+.greet{overflow-wrap:anywhere;font-size:clamp(28px,4.5vw,40px);font-weight:650;margin:18px 0 4px;letter-spacing:-.01em}
 .sub{color:var(--muted);margin:0 0 22px}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:16px}
 .panel h2{font-size:16px;margin:0 0 14px;font-weight:600}
 .chart{display:flex;align-items:flex-end;gap:6px;height:140px;border-bottom:1px solid var(--line);padding-top:8px}
-.bar{flex:1;background:var(--accent);border-radius:4px 4px 0 0;min-height:3px;opacity:.85}
+.bar{flex:1;min-width:0;background:var(--accent);border-radius:4px 4px 0 0;min-height:3px;opacity:.85}
 .bar.zero{background:var(--raised)}
 .chartx{display:flex;gap:6px;color:var(--muted);font-size:11px;margin-top:6px}
 .chartx span{flex:1;text-align:center;overflow:hidden}
 .bigfig{font-size:clamp(30px,5vw,44px);font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-@media(max-width:700px){.totals{position:sticky;bottom:0;background:var(--bg);padding:10px 0 14px;z-index:5}}
-.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
+@media(max-width:700px){.totals{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}
 .kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px}
-.kpi b{font-size:22px;display:block;font-variant-numeric:tabular-nums}
+.kpi{min-width:0}.kpi b{font-size:22px;display:block;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .kpi span{color:var(--muted);font-size:13px}
 .inv:hover{background:var(--raised)}
+@media(max-width:640px){
+ #viewNew table thead{display:none}
+ .kpi b{font-size:18px}
+ #items tr{display:grid;grid-template-columns:84px 1fr 44px;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+ #items td{padding:0}
+ #items td.c2{grid-column:2}#items td.c5{grid-column:2;text-align:right;padding-top:12px}
+ #items td.c3{grid-column:1}#items td.c4{grid-column:2}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .totals .big{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
 .totals p{margin:4px 0;color:var(--ink2)}
-.inv{display:flex;justify-content:space-between;gap:12px;padding:14px 4px;border-bottom:1px solid var(--line);cursor:pointer}
-.inv b{font-weight:600}.inv small{color:var(--muted);display:block}
+.inv{display:flex;justify-content:space-between;gap:12px;min-width:0;padding:14px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.inv>div:first-child{min-width:0;overflow-wrap:anywhere}.inv b{font-weight:600}.inv small{color:var(--muted);display:block}
 .inv .amt{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
 .inv .amt small{font-weight:400}
 .msg{padding:12px;border-radius:var(--r);margin:12px 0;display:none}
@@ -460,6 +470,9 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
  .p-meta{display:flex;justify-content:space-between;margin:14px 0 4px;font-size:14px}
  .p-cust{margin:6px 0 12px}
  #printArea table{width:100%;border-collapse:collapse}
+ #printArea thead{display:table-header-group}
+ #printArea tr{break-inside:avoid}
+ .p-sign{break-inside:avoid}
  #printArea th,#printArea td{border:1px solid #444;padding:6px 8px;font-size:13.5px}
  #printArea .num{text-align:right}
  .p-words{margin-top:14px;font-style:italic}
@@ -490,7 +503,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <div class="kpi"><b id="ovSales">৳0</b><span>Sales this month</span></div>
 <div class="kpi"><b id="ovCount">0</b><span>Invoices this month</span></div>
 <div class="kpi"><b id="ovPcs">0</b><span>Pieces this month</span></div></div>
-<div class="panel"><h2>Last 14 days sales</h2><div class="chart" id="ovChart"></div>
+<div class="panel"><h2>Last 14 days sales</h2><p class="sub" id="ovChartNote" style="display:none;margin:0">No sales in the last 14 days.</p><div class="chart" id="ovChart"></div>
 <div class="chartx" id="ovChartX"></div></div>
 <div class="panel"><h2>Recent invoices</h2><div id="ovRecent"></div></div>
 </section>
@@ -543,9 +556,9 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <option value="user">User</option><option value="admin">Admin</option></select>
 <label>Portal access</label>
 <div style="display:flex;gap:20px;padding:6px 0">
-<label style="margin:0"><input type="checkbox" id="uQna" style="width:auto;min-height:auto"> QNA Publication</label>
-<label style="margin:0"><input type="checkbox" id="uHulk" style="width:auto;min-height:auto"> Hulkenstein</label></div>
-<label><input type="checkbox" id="uActive" checked style="width:auto;min-height:auto"> Active</label>
+<label style="margin:0;display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" id="uQna" style="width:20px;height:20px;min-height:auto"> QNA Publication</label>
+<label style="margin:0;display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" id="uHulk" style="width:20px;height:20px;min-height:auto"> Hulkenstein</label></div>
+<label style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" id="uActive" checked style="width:20px;height:20px;min-height:auto"> Active</label>
 <div class="row"><button class="btn green" onclick="saveUser()">Save user</button></div>
 </section>
 <section id="viewSettings" style="display:none">
@@ -555,7 +568,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <label>Web</label><input id="sWeb"><label>Signature line</label><input id="sSign">
 <div class="row"><button class="btn green" onclick="saveSettings()">Save header</button></div>
 </section>
-<footer>Invoice portal system · Design system: unslop by @heydamir</footer>
+<footer><b style="color:var(--ink2)">Invoice portal system · by Apon</b><br><span style="font-size:11.5px">Design system: unslop by @heydamir</span></footer>
 </main></div>
 <div id="printArea"></div>
 <script>
@@ -573,13 +586,14 @@ function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt
 function show(v){['overview','new','list','report','users','settings'].forEach(x=>{
  $('view'+x[0].toUpperCase()+x.slice(1)).style.display=x===v?'':'none';
  $('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===v);});
+ const tb=$('tab'+v[0].toUpperCase()+v.slice(1));if(tb)tb.scrollIntoView({inline:'center',block:'nearest'});
  if(v==='overview')renderOverview();if(v==='list')renderList();if(v==='report')renderReport();if(v==='users')renderUsers();if(v==='settings')fillSettings();}
 function addRow(it={}){const tr=document.createElement('tr');
- tr.innerHTML=`<td><input class="c-code" list="bookList" value="${esc(it.code||'')}" autocomplete="off"></td>
- <td><input class="c-name" value="${esc(it.name||'')}" autocomplete="off"></td>
- <td><input class="c-qty num" type="number" inputmode="decimal" value="${it.qty??''}"></td>
- <td><input class="c-rate num" type="number" inputmode="decimal" step="any" value="${it.rate??''}"></td>
- <td class="amt num">0</td><td><button class="del" title="Remove line">×</button></td>`;
+ tr.innerHTML=`<td class="c1"><input class="c-code" list="bookList" placeholder="SL" aria-label="SL no" value="${esc(it.code||'')}" autocomplete="off"></td>
+ <td class="c2"><input class="c-name" placeholder="Book name" aria-label="Book name" value="${esc(it.name||'')}" autocomplete="off"></td>
+ <td class="c3"><input class="c-qty num" type="number" inputmode="decimal" placeholder="Qty" aria-label="Quantity" value="${it.qty??''}"></td>
+ <td class="c4"><input class="c-rate num" type="number" inputmode="decimal" step="any" placeholder="Rate" aria-label="Rate" value="${it.rate??''}"></td>
+ <td class="amt num c5">0</td><td class="c6"><button class="del" title="Remove line" aria-label="Remove line">×</button></td>`;
  tr.querySelector('.del').onclick=()=>{tr.remove();calc();};
  tr.querySelector('.c-code').addEventListener('change',e=>{
    const b=BOOKS.find(x=>x.code===e.target.value.trim());
@@ -605,9 +619,10 @@ function calc(){let tq=0,ta=0;[...$('items').rows].forEach(tr=>{
  tr.querySelector('.amt').textContent=fmt(q*r);tq+=q;ta+=q*r;});
  $('tQty').textContent=fmt(tq);$('tAmt').textContent=fmt(ta);
  $('tWords').textContent=ta?("In words: "+inWords(ta)):"";return{tq,ta};}
+function localDate(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 function nextMemo(){return INVOICES.length?Math.max(...INVOICES.map(i=>i.memoNo))+1:(HEADER?HEADER.firstMemo:1);}
 function resetForm(){EDIT_ID=null;if($('btnDel'))$('btnDel').style.display='none';
- $('fMemo').value=nextMemo();$('fDate').value=new Date().toISOString().slice(0,10);
+ $('fMemo').value=nextMemo();$('fDate').value=localDate(new Date());
  $('fName').value=$('fCell').value=$('fAddr').value='';$('items').innerHTML='';
  addRow();addRow();addRow();calc();}
 async function save(print){const body={portal:PORTAL,memoNo:$('fMemo').value,date:$('fDate').value,
@@ -628,20 +643,20 @@ function openInvoice(id){const inv=INVOICES.find(i=>i.id===id);if(!inv)return;
  inv.items.forEach(addRow);addRow();calc();show('new');}
 function renderOverview(){
  $('greet').textContent='Welcome back, '+ME.username;
- const now=new Date(),ym=now.toISOString().slice(0,7);
+ const now=new Date(),ym=localDate(now).slice(0,7);
  const month=INVOICES.filter(i=>i.date.slice(0,7)===ym);
  $('ovSub').textContent=HEADER.name+' · '+now.toLocaleDateString('en-GB',{month:'long',year:'numeric'});
  $('ovSales').textContent='৳'+fmt(month.reduce((a,i)=>a+i.total,0));
  $('ovCount').textContent=month.length;
  $('ovPcs').textContent=fmt(month.reduce((a,i)=>a+i.totalQty,0));
  const days=[];for(let k=13;k>=0;k--){const d=new Date(now);d.setDate(now.getDate()-k);
-  const key=d.toISOString().slice(0,10);
+  const key=localDate(d);
   days.push({key,label:d.getDate(),total:INVOICES.filter(i=>i.date===key).reduce((a,i)=>a+i.total,0)});}
- const max=Math.max(...days.map(d=>d.total),1);
+ const max=Math.max(...days.map(d=>d.total),1);$('ovChartNote').style.display=days.some(d=>d.total)?'none':'';
  $('ovChart').innerHTML=days.map(d=>`<div class="bar${d.total?'':' zero'}" title="${d.key}: ৳${fmt(d.total)}" style="height:${Math.max(3,Math.round(d.total/max*100))}%"></div>`).join('');
  $('ovChartX').innerHTML=days.map(d=>`<span>${d.label}</span>`).join('');
  const recent=[...INVOICES].sort((a,b)=>b.memoNo-a.memoNo).slice(0,6);
- $('ovRecent').innerHTML=recent.length?recent.map(i=>`<div class="inv" onclick="openInvoice('${i.id}')">
+ $('ovRecent').innerHTML=recent.length?recent.map(i=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="openInvoice('${i.id}')">
   <div><b>Memo ${i.memoNo}</b> · ${esc(i.name)||'—'}<small>${i.date} · ${fmt(i.totalQty)} pcs</small></div>
   <div class="amt">৳${fmt(i.total)}</div></div>`).join('')
   :'<p style="color:var(--muted)">No invoices yet. Create the first one from New invoice.</p>';}
@@ -649,7 +664,7 @@ function renderList(){const q=$('search').value.toLowerCase();
  const rows=INVOICES.filter(i=>!q||String(i.memoNo).includes(q)||
   i.name.toLowerCase().includes(q)||i.cell.includes(q))
   .sort((a,b)=>b.memoNo-a.memoNo);
- $('listBox').innerHTML=rows.length?rows.map(i=>`<div class="inv" onclick="openInvoice('${i.id}')">
+ $('listBox').innerHTML=rows.length?rows.map(i=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="openInvoice('${i.id}')">
   <div><b>Memo ${i.memoNo}</b> · ${esc(i.name)||'—'}<small>${i.date} · ${fmt(i.totalQty)} pcs${i.cell?' · '+esc(i.cell):''}</small></div>
   <div class="amt">৳${fmt(i.total)}<small>tap to open</small></div></div>`).join('')
   :'<p style="color:var(--muted)">No invoices found.</p>';}
@@ -681,12 +696,13 @@ function printInvoice(inv){
  <div class="p-sign"><span>Customer signature</span><span>${esc(HEADER.sign)}</span></div>`;
  window.print();}
 function switchTo(p){if(p&&p!==PORTAL)location.href='/login?portal='+p;}
-async function renderUsers(){const d=await api('/api/users');
- $('userList').innerHTML=d.users.map(u=>`<div class="inv" onclick="editUser('${esc(u.username)}','${u.role}','${u.portals.join(',')}',${u.active})">
+let USERS=[];
+async function renderUsers(){const d=await api('/api/users');USERS=d.users;
+ $('userList').innerHTML=d.users.map((u,ix)=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="editUser(${ix})">
  <div><b>${esc(u.username)}</b> · ${u.role}<small>${u.portals.join(', ')}${u.active?'':' · disabled'}</small></div>
  <div class="amt"><small>tap to edit</small></div></div>`).join('');}
-function editUser(n,r,p,a){$('uName').value=n;$('uPass').value='';$('uRole').value=r;
- $('uQna').checked=p.includes('qna');$('uHulk').checked=p.includes('hulkenstein');$('uActive').checked=a;}
+function editUser(ix){const u=USERS[ix];if(!u)return;$('uName').value=u.username;$('uPass').value='';$('uRole').value=u.role;
+ $('uQna').checked=u.portals.includes('qna');$('uHulk').checked=u.portals.includes('hulkenstein');$('uActive').checked=u.active;}
 async function saveUser(){const portals=[];if($('uQna').checked)portals.push('qna');
  if($('uHulk').checked)portals.push('hulkenstein');
  try{await api('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -727,7 +743,7 @@ border:1px solid rgba(255,255,255,.1);border-radius:14px;background:#141716;colo
 .portal img{height:48px;width:72px;object-fit:contain;background:#fff;border-radius:6px;padding:3px}
 input{font-size:16px}
 button.go{cursor:pointer}button.go:active{transform:scale(.99)}
-.portal:focus-visible,input:focus,button.go:focus-visible{outline:2px solid #14532d;outline-offset:1px}
+.portal:focus-visible,input:focus,button.go:focus-visible{outline:2px solid #22c55e;outline-offset:2px}
 .portal.on{border-color:#22c55e;outline:2px solid #22c55e}
 input{width:100%;box-sizing:border-box;padding:14px;margin:0 0 10px;border:1px solid rgba(255,255,255,.14);
 border-radius:10px;background:#141716;color:#f2f4f2;font:inherit;min-height:52px}
@@ -742,7 +758,7 @@ footer{color:#8a938d;font-size:12.5px;margin-top:28px}</style></head>
 <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
 <button class="go">Log in</button></form>
 <p class="err" id="err"></p>
-<footer>Design system: unslop by @heydamir</footer></div>
+<footer><b style="color:#b7beb9">Invoice portal system · by Apon</b><br><span style="font-size:11.5px">Design system: unslop by @heydamir</span></footer></div>
 <script>
 let PORTAL=null;
 const pre=new URLSearchParams(location.search).get('portal');
