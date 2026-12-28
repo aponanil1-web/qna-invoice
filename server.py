@@ -68,7 +68,7 @@ def clean_invoice(raw, portal, existing_id=None):
         if not name and qty == 0: continue
         items.append({"code": code, "name": name, "qty": qty, "rate": rate,
                       "amount": round(qty * rate, 2)})
-    if not items: raise ValueError("Add at least one book line")
+    if not items: raise ValueError("Add at least one book line" if portal=="qna" else "Add at least one item line")
     total_qty = sum(i["qty"] for i in items)
     total = round(sum(i["amount"] for i in items), 2)
     return {"id": existing_id or uuid.uuid4().hex[:12], "portal": portal,
@@ -446,6 +446,12 @@ background:var(--raised);color:var(--ink);font:inherit;font-weight:500;cursor:po
  #items td{padding:0}
  #items td.c2{grid-column:2}#items td.c5{grid-column:2;text-align:right;padding-top:12px}
  #items td.c3{grid-column:1}#items td.c4{grid-column:2}
+ body[data-portal=hulkenstein] #items tr{grid-template-columns:1fr 1fr 44px}
+ body[data-portal=hulkenstein] #items td.c2{grid-column:1/3}
+ body[data-portal=hulkenstein] #items td.c6{grid-column:3;grid-row:1}
+ body[data-portal=hulkenstein] #items td.c3{grid-column:1}
+ body[data-portal=hulkenstein] #items td.c4{grid-column:2}
+ body[data-portal=hulkenstein] #items td.c5{grid-column:1/4}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .totals .big{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -478,6 +484,42 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
  .p-words{margin-top:14px;font-style:italic}
  .p-sign{display:flex;justify-content:space-between;margin-top:64px;font-size:13px}
  .p-sign span{border-top:1px solid #000;padding-top:4px;width:200px;text-align:center}
+ /* Hulkenstein cash memo (reference design) */
+ .h-memo{font:14px/1.45 Arial,Helvetica,sans-serif;color:#14301d;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .h-bar{height:7px;background:#12a94b}
+ .h-top{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;padding:22px 4px 6px}
+ .h-top img{width:158px;height:auto;object-fit:contain}
+ .h-title{text-align:right;flex:1}
+ .h-title h1{margin:6px 0 14px;font-size:46px;line-height:1;font-weight:800;letter-spacing:.01em;color:#0a6e30}
+ .h-md{display:flex;justify-content:flex-end;align-items:baseline;gap:14px;margin:10px 0;font-size:16px}
+ .h-md b{color:#14301d;white-space:nowrap}
+ .h-md span{display:inline-block;width:250px;border-bottom:1px solid #7d8a80;text-align:left;padding:0 4px 2px}
+ .h-rule{border-top:2.5px solid #12a94b;margin:14px 0 18px}
+ .h-line{display:flex;align-items:baseline;gap:16px;margin:16px 0;font-size:16px}
+ .h-line b{color:#0a6e30;width:86px;flex:none}
+ .h-line span{flex:1;border-bottom:1px solid #7d8a80;padding:0 4px 3px;min-height:20px}
+ #printArea .h-memo table{margin-top:20px}
+ #printArea .h-memo th{background:#0b7a34;color:#fff;border:1px solid #0b7a34;
+  padding:10px 8px;font-size:15px;letter-spacing:.03em;text-align:center}
+ #printArea .h-memo td{border:1px solid #9db3a4;padding:7px 9px;font-size:14px;height:24px;vertical-align:middle}
+ #printArea .h-memo td.ctr{text-align:center}
+ .h-total{display:flex;align-items:stretch;gap:22px;margin-top:0}
+ .h-words{flex:1;display:flex;align-items:baseline;gap:14px;padding-top:16px;font-size:15px}
+ .h-words b{color:#0a6e30;white-space:nowrap}
+ .h-words span{flex:1;border-bottom:1px solid #7d8a80;padding-bottom:3px}
+ .h-box{display:flex;width:35%;flex:none;background:#e6f4ea;border:1px solid #9db3a4;border-top:none}
+ .h-box div{flex:1;padding:12px 10px;font-size:17px;font-weight:800;color:#0a6e30;text-align:center}
+ .h-box div+div{border-left:1px solid #9db3a4;color:#14301d;text-align:right}
+ .h-box small{display:block;font-size:11px;font-weight:600;color:#4c6a56}
+ .h-sign{display:flex;justify-content:space-between;margin-top:78px}
+ .h-sign span{width:32%;border-top:1px solid #5d7264;padding-top:8px;text-align:center;
+  color:#0a6e30;font-size:15px}
+ .h-foot{display:flex;gap:28px;margin:4px 0 16px;font-size:14px}
+ .h-foot div{display:flex;align-items:baseline;gap:10px}
+ .h-foot div:first-child{flex:none;width:36%}
+ .h-foot div:last-child{flex:1}
+ .h-foot span{flex:1;border-bottom:1px solid #7d8a80;padding:0 4px 3px}
 }
 </style></head><body><div class="wrap">
 <aside class="side"><header><img class="logo" id="hLogo" alt="Portal logo">
@@ -500,10 +542,10 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <div class="greet" id="greet">Welcome back</div>
 <p class="sub" id="ovSub"></p>
 <div class="kpis">
-<div class="kpi"><b id="ovSales">৳0</b><span>Sales this month</span></div>
+<div class="kpi"><b id="ovSales">৳0</b><span id="ovSalesLabel">Sales this month</span></div>
 <div class="kpi"><b id="ovCount">0</b><span>Invoices this month</span></div>
-<div class="kpi"><b id="ovPcs">0</b><span>Pieces this month</span></div></div>
-<div class="panel"><h2>Last 14 days sales</h2><p class="sub" id="ovChartNote" style="display:none;margin:0">No sales in the last 14 days.</p><div class="chart" id="ovChart"></div>
+<div class="kpi"><b id="ovPcs">0</b><span id="ovPcsLabel">Pieces this month</span></div></div>
+<div class="panel"><h2 id="ovChartTitle">Last 14 days sales</h2><p class="sub" id="ovChartNote" style="display:none;margin:0">No sales in the last 14 days.</p><div class="chart" id="ovChart"></div>
 <div class="chartx" id="ovChartX"></div></div>
 <div class="panel"><h2>Recent invoices</h2><div id="ovRecent"></div></div>
 </section>
@@ -516,12 +558,12 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <div><label>Cell</label><input id="fCell" inputmode="tel" autocomplete="off"></div>
 </div>
 <label>Address</label><input id="fAddr" autocomplete="off">
-<label style="margin-top:20px">Books</label>
-<table><thead><tr><th style="width:17%">SL no</th><th>Particular</th>
+<label style="margin-top:20px" id="itemsLabel">Books</label>
+<table><thead><tr id="itemsHead"><th style="width:17%">SL no</th><th>Particular</th>
 <th style="width:15%">Qty</th><th style="width:17%">Rate</th><th style="width:17%" class="num">Amount</th><th></th></tr></thead>
 <tbody id="items"></tbody></table>
 <datalist id="bookList"></datalist>
-<div class="row"><button class="btn ghost" onclick="addRow()">+ Add book</button></div>
+<div class="row"><button class="btn ghost" id="addBtn" onclick="addRow()">+ Add book</button></div>
 <div class="totals">
 <p>Total quantity <b id="tQty">0</b></p>
 <div class="big">Total ৳<span id="tAmt">0</span></div>
@@ -582,7 +624,9 @@ async function api(path,opt){const r=await fetch(path,opt);
  if(r.status===401){location.href='/login';throw new Error('login');}
  const d=await r.json();if(!r.ok)throw new Error(d.error||'Something went wrong');return d;}
 async function loadAll(){const d=await api('/api/invoices?portal='+PORTAL);INVOICES=d.invoices;BOOKS=d.books;
- $('bookList').innerHTML=BOOKS.map(b=>`<option value="${esc(b.code)}">${esc(b.name)} — ৳${b.rate}</option>`).join('');}
+ $('bookList').innerHTML=PORTAL==='hulkenstein'
+  ?BOOKS.map(b=>`<option value="${esc(b.name)}">৳${b.rate}</option>`).join('')
+  :BOOKS.map(b=>`<option value="${esc(b.code)}">${esc(b.name)} — ৳${b.rate}</option>`).join('');}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function show(v){['overview','new','list','report','users','settings'].forEach(x=>{
  $('view'+x[0].toUpperCase()+x.slice(1)).style.display=x===v?'':'none';
@@ -590,19 +634,24 @@ function show(v){['overview','new','list','report','users','settings'].forEach(x
  const tb=$('tab'+v[0].toUpperCase()+v.slice(1));if(tb)tb.scrollIntoView({inline:'center',block:'nearest'});
  if(v==='overview')renderOverview();if(v==='list')renderList();if(v==='report')renderReport();if(v==='users')renderUsers();if(v==='settings')fillSettings();}
 function addRow(it={}){const tr=document.createElement('tr');
- tr.innerHTML=`<td class="c1"><input class="c-code" list="bookList" placeholder="SL" aria-label="SL no" value="${esc(it.code||'')}" autocomplete="off"></td>
- <td class="c2"><input class="c-name" placeholder="Book name" aria-label="Book name" value="${esc(it.name||'')}" autocomplete="off"></td>
+ const hulk=PORTAL==='hulkenstein';
+ tr.innerHTML=(hulk?'':`<td class="c1"><input class="c-code" list="bookList" placeholder="SL" aria-label="SL no" value="${esc(it.code||'')}" autocomplete="off"></td>`)+
+ `<td class="c2"><input class="c-name"${hulk?' list="bookList"':''} placeholder="${hulk?'Item description':'Book name'}" aria-label="${hulk?'Item description':'Book name'}" value="${esc(it.name||'')}" autocomplete="off"></td>
  <td class="c3"><input class="c-qty num" type="number" inputmode="decimal" placeholder="Qty" aria-label="Quantity" value="${it.qty??''}"></td>
  <td class="c4"><input class="c-rate num" type="number" inputmode="decimal" step="any" placeholder="Rate" aria-label="Rate" value="${it.rate??''}"></td>
  <td class="amt num c5">0</td><td class="c6"><button class="del" title="Remove line" aria-label="Remove line">×</button></td>`;
  tr.querySelector('.del').onclick=()=>{tr.remove();calc();};
- tr.querySelector('.c-code').addEventListener('change',e=>{
+ const codeEl=tr.querySelector('.c-code');
+ if(codeEl)codeEl.addEventListener('change',e=>{
    const b=BOOKS.find(x=>x.code===e.target.value.trim());
    if(b){tr.querySelector('.c-name').value=b.name;tr.querySelector('.c-rate').value=b.rate;calc();}});
+ if(hulk)tr.querySelector('.c-name').addEventListener('change',e=>{
+   const b=BOOKS.find(x=>x.name.toLowerCase()===e.target.value.trim().toLowerCase());
+   if(b&&!tr.querySelector('.c-rate').value){tr.querySelector('.c-rate').value=b.rate;calc();}});
  tr.querySelectorAll('input').forEach(i=>i.addEventListener('input',calc));
  $('items').appendChild(tr);calc();}
 function readItems(){return [...$('items').rows].map(tr=>({
- code:tr.querySelector('.c-code').value.trim(),name:tr.querySelector('.c-name').value.trim(),
+ code:(tr.querySelector('.c-code')?.value||'').trim(),name:tr.querySelector('.c-name').value.trim(),
  qty:parseFloat(tr.querySelector('.c-qty').value)||0,
  rate:parseFloat(tr.querySelector('.c-rate').value)||0})).filter(i=>i.name||i.qty);}
 const ONES="zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
@@ -658,7 +707,7 @@ function renderOverview(){
  $('ovChartX').innerHTML=days.map(d=>`<span>${d.label}</span>`).join('');
  const recent=[...INVOICES].sort((a,b)=>b.memoNo-a.memoNo).slice(0,6);
  $('ovRecent').innerHTML=recent.length?recent.map(i=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="openInvoice('${i.id}')">
-  <div><b>Memo ${i.memoNo}</b> · ${esc(i.name)||'—'}<small>${i.date} · ${fmt(i.totalQty)} pcs</small></div>
+  <div><b>Memo ${i.memoNo}</b> · ${esc(i.name)||'—'}<small>${i.date} · ${fmt(i.totalQty)} ${PORTAL==='hulkenstein'?'items':'pcs'}</small></div>
   <div class="amt">৳${fmt(i.total)}</div></div>`).join('')
   :'<p style="color:var(--muted)">No invoices yet. Create the first one from New invoice.</p>';}
 function renderList(){const q=$('search').value.toLowerCase();
@@ -666,19 +715,50 @@ function renderList(){const q=$('search').value.toLowerCase();
   i.name.toLowerCase().includes(q)||i.cell.includes(q))
   .sort((a,b)=>b.memoNo-a.memoNo);
  $('listBox').innerHTML=rows.length?rows.map(i=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="openInvoice('${i.id}')">
-  <div><b>Memo ${i.memoNo}</b> · ${esc(i.name)||'—'}<small>${i.date} · ${fmt(i.totalQty)} pcs${i.cell?' · '+esc(i.cell):''}</small></div>
+  <div><b>Memo ${i.memoNo}</b> · ${esc(i.name)||'—'}<small>${i.date} · ${fmt(i.totalQty)} ${PORTAL==='hulkenstein'?'items':'pcs'}${i.cell?' · '+esc(i.cell):''}</small></div>
   <div class="amt">৳${fmt(i.total)}<small>tap to open</small></div></div>`).join('')
   :'<p style="color:var(--muted)">No invoices found.</p>';}
 async function renderReport(){const f=$('rFrom').value,t=$('rTo').value;
  const d=await api('/api/report?portal='+PORTAL+'&from='+f+'&to='+t);
  $('reportBox').innerHTML=`<div class="kpis">
   <div class="kpi"><b>${d.invoiceCount}</b><span>Invoices</span></div>
-  <div class="kpi"><b>${fmt(d.totalQty)}</b><span>Pieces sold</span></div>
-  <div class="kpi"><b>৳${fmt(d.totalSales)}</b><span>Total sales</span></div></div>
-  <table><thead><tr><th>SL no</th><th>Book</th><th class="num">Pieces</th><th class="num">Amount</th></tr></thead>
-  <tbody>${d.books.map(b=>`<tr><td>${esc(b.code)||'—'}</td><td>${esc(b.name)}</td>
-  <td class="num">${fmt(b.qty)}</td><td class="num">৳${fmt(b.amount)}</td></tr>`).join('')}</tbody></table>`;}
+  <div class="kpi"><b>${fmt(d.totalQty)}</b><span>${PORTAL==='hulkenstein'?'Items bought':'Pieces sold'}</span></div>
+  <div class="kpi"><b>৳${fmt(d.totalSales)}</b><span>${PORTAL==='hulkenstein'?'Total purchases':'Total sales'}</span></div></div>
+  ${PORTAL==='hulkenstein'
+   ?`<table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead>
+     <tbody>${d.books.map(b=>`<tr><td>${esc(b.name)}</td>
+     <td class="num">${fmt(b.qty)}</td><td class="num">৳${fmt(b.amount)}</td></tr>`).join('')}</tbody></table>`
+   :`<table><thead><tr><th>SL no</th><th>Book</th><th class="num">Pieces</th><th class="num">Amount</th></tr></thead>
+     <tbody>${d.books.map(b=>`<tr><td>${esc(b.code)||'—'}</td><td>${esc(b.name)}</td>
+     <td class="num">${fmt(b.qty)}</td><td class="num">৳${fmt(b.amount)}</td></tr>`).join('')}</tbody></table>`}`;}
 function printInvoice(inv){
+ if(PORTAL==='hulkenstein'){
+  const rows=inv.items.map((i,ix)=>`<tr><td class="ctr">${ix+1}</td>
+   <td>${esc(i.name)}</td>
+   <td class="ctr">${fmt(i.qty)}</td><td class="num">${fmt(i.rate)}</td>
+   <td class="num">${fmt(i.amount)}</td></tr>`).join('');
+  const pad='<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td></tr>'
+   .repeat(Math.max(0,12-inv.items.length));
+  $('printArea').innerHTML=`<div class="h-memo"><div class="h-bar"></div>
+  <div class="h-top"><img src="/logo/hulkenstein.png" alt="Hulkenstein">
+  <div class="h-title"><h1>CASH MEMO</h1>
+  <div class="h-md"><b>Memo No:</b><span>${inv.memoNo}</span></div>
+  <div class="h-md"><b>Date:</b><span>${inv.date}</span></div></div></div>
+  <div class="h-rule"></div>
+  <div class="h-line"><b>Name:</b><span>${esc(inv.name)}${inv.cell?' &nbsp;·&nbsp; Cell: '+esc(inv.cell):''}</span></div>
+  <div class="h-line"><b>Address:</b><span>${esc(inv.address)}</span></div>
+  <table><thead><tr><th style="width:9%">SL</th><th style="width:41%">DESCRIPTION</th>
+  <th style="width:15%">QTY</th><th style="width:15%">RATE</th>
+  <th style="width:20%">AMOUNT</th></tr></thead><tbody>${rows}${pad}</tbody></table>
+  <div class="h-total"><div class="h-words"><b>In words:</b><span>${esc(inv.inWords)}</span></div>
+  <div class="h-box"><div>TOTAL</div><div>${fmt(inv.total)}<small>${fmt(inv.totalQty)} items</small></div></div></div>
+  <div class="h-rule" style="border-top:1px solid #7d8a80;margin-top:34px"></div>
+  <div class="h-sign"><span>Receiver's Signature</span><span>Seller's Signature</span></div>
+  <div class="h-rule"></div>
+  <div class="h-foot"><div><b>Mobile:</b><span>${esc(HEADER.cell)}</span></div>
+  <div><b>Address:</b><span>${esc(HEADER.address)}</span></div></div>
+  <div class="h-bar"></div></div>`;
+  window.print();return;}
  $('printArea').innerHTML=`<div class="p-head"><img src="/logo/${PORTAL}.png" alt="">
  <h1>${esc(HEADER.title)}</h1>
  <p>${esc(HEADER.address)}</p>
@@ -725,7 +805,17 @@ function applyHeader(){document.body.dataset.portal=PORTAL;
  const names={qna:'QNA Publication',hulkenstein:'Hulkenstein'};
  $('portalSwitch').innerHTML=ME.portals.map(p=>
   `<option value="${p}"${p===PORTAL?' selected':''}>${names[p]||p}</option>`).join('');
- $('portalSwitch').style.display=ME.portals.length>1?'':'none';}
+ $('portalSwitch').style.display=ME.portals.length>1?'':'none';
+ if(PORTAL==='hulkenstein'){
+  $('tabReport').textContent='Item report';
+  $('ovSalesLabel').textContent='Purchases this month';
+  $('ovPcsLabel').textContent='Items this month';
+  $('ovChartTitle').textContent='Last 14 days purchases';
+  $('ovChartNote').textContent='No purchases in the last 14 days.';
+  $('itemsLabel').textContent='Items';
+  $('addBtn').textContent='+ Add item';
+  $('itemsHead').innerHTML='<th>Description</th><th style="width:15%">Qty</th><th style="width:17%">Rate</th><th style="width:17%" class="num">Amount</th><th></th>';
+ }}
 (async()=>{try{ME=await api('/api/me');PORTAL=ME.portal;HEADER=ME.header;
  if(ME.role==='admin'){$('tabUsers').style.display='';$('tabSettings').style.display='';}
  if(ME.role!=='admin')$('btnDel').remove();
@@ -753,7 +843,7 @@ font:inherit;font-weight:600;min-height:52px}.err{color:#f87171;min-height:22px}
 footer{color:#8a938d;font-size:12.5px;margin-top:28px}</style></head>
 <body><div class="box"><h1 style="font-size:32px">Welcome back</h1><p>Which portal do you want to log into?</p>
 <button class="portal" id="p-qna" onclick="pick('qna')"><img src="/logo/qna.png" alt="QNA Publication logo"><span><b>QNA Publication</b><small>Book invoices and memo</small></span></button>
-<button class="portal" id="p-hulkenstein" onclick="pick('hulkenstein')"><img src="/logo/hulkenstein.png" alt="Hulkenstein logo"><span><b>Hulkenstein</b><small>Company invoices and memo</small></span></button>
+<button class="portal" id="p-hulkenstein" onclick="pick('hulkenstein')"><img src="/logo/hulkenstein.png" alt="Hulkenstein logo"><span><b>Hulkenstein</b><small>Office purchase memo</small></span></button>
 <form id="f" style="display:none;margin-top:18px">
 <input id="u" placeholder="Username" autocomplete="username">
 <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
