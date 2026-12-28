@@ -567,8 +567,9 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <label>Cell</label><input id="sCell"><label>Email</label><input id="sEmail">
 <label>Web</label><input id="sWeb"><label>Signature line</label><input id="sSign">
 <div class="row"><button class="btn green" onclick="saveSettings()">Save header</button></div>
+<p style="color:var(--muted);font-size:12.5px;margin-top:28px">About: Invoice portal system by Apon. Design system: unslop by @heydamir.</p>
 </section>
-<footer><b style="color:var(--ink2)">Invoice portal system · by Apon</b><br><span style="font-size:11.5px">Design system: unslop by @heydamir</span></footer>
+<footer><b style="color:var(--ink2)">Invoice portal system · by Apon</b></footer>
 </main></div>
 <div id="printArea"></div>
 <script>
@@ -758,7 +759,7 @@ footer{color:#8a938d;font-size:12.5px;margin-top:28px}</style></head>
 <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
 <button class="go">Log in</button></form>
 <p class="err" id="err"></p>
-<footer><b style="color:#b7beb9">Invoice portal system · by Apon</b><br><span style="font-size:11.5px">Design system: unslop by @heydamir</span></footer></div>
+<footer><b style="color:#b7beb9">Invoice portal system · by Apon</b></footer></div>
 <script>
 let PORTAL=null;
 const pre=new URLSearchParams(location.search).get('portal');
