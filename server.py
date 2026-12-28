@@ -376,21 +376,30 @@ PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <title>Invoice Portal</title>
 <style>
 :root{--bg:#f7f4ee;--card:#fdfbf7;--raised:#efe9df;--ink:#1f1b16;--ink2:#5e554a;--muted:#7b7266;
---line:rgba(31,27,22,.12);--accent:#1d5c3f;--accent-ink:#fff;--danger:#b3261e;--r:10px}
+--line:rgba(31,27,22,.12);--accent:#14532d;--accent-ink:#fff;--danger:#b3261e;--r:10px}
+body[data-portal=hulkenstein]{--accent:#15803d}
+body[data-portal=qna]{--accent:#1c1917}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
-font:15px/1.5 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+font:16px/1.55 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
 .wrap{max-width:880px;margin:0 auto;padding:16px 16px 64px}
-header{padding:20px 0 14px;border-bottom:2px solid var(--ink)}
+header{padding:18px 0 14px;border-bottom:2px solid var(--ink);display:flex;gap:16px;align-items:center}
+header .logo{height:56px;width:auto;max-width:150px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:8px;padding:4px}
+header .hmain{flex:1;min-width:0}
+.who{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:14px}
+.who select{padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);font:inherit;min-height:44px}
+.role{background:var(--raised);border-radius:999px;padding:2px 10px;font-size:12.5px;color:var(--ink2)}
+@media(max-width:560px){header .logo{height:44px;max-width:110px}header h1{font-size:21px}}
 header h1{font-size:26px;margin:0;font-weight:600;letter-spacing:.01em}
 header p{margin:2px 0 0;color:var(--ink2);font-size:13.5px}
-nav{display:flex;gap:4px;margin:16px 0}
+nav{display:flex;gap:4px;margin:16px 0;overflow-x:auto;scrollbar-width:none}
+nav::-webkit-scrollbar{display:none}
 nav button{flex:1;padding:12px 8px;border:1px solid var(--line);background:var(--card);
-border-radius:var(--r);font:inherit;font-weight:500;color:var(--ink2);cursor:pointer;min-height:48px}
+border-radius:var(--r);font:inherit;font-weight:500;color:var(--ink2);cursor:pointer;min-height:48px;white-space:nowrap;transition:background .18s,color .18s}
 nav button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 label{display:block;font-size:13px;color:var(--ink2);margin:12px 0 4px}
 input,textarea{width:100%;padding:12px;border:1px solid var(--line);border-radius:var(--r);
-background:var(--card);font:inherit;color:var(--ink);min-height:48px}
-input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
+background:var(--card);font:inherit;font-size:16px;color:var(--ink);min-height:48px}
+input:focus,textarea:focus,select:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
 @media(max-width:560px){.grid{grid-template-columns:1fr}}
 table{width:100%;border-collapse:collapse;margin-top:8px}
@@ -398,7 +407,7 @@ th{font-size:12.5px;font-weight:500;color:var(--muted);text-align:left;padding:8
 td{padding:6px;vertical-align:top}td input{padding:10px 8px;min-height:44px}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 td.amt{padding-top:16px;font-weight:500}
-.del{background:none;border:0;color:var(--danger);font-size:20px;cursor:pointer;padding:10px 4px}
+.del{background:none;border:0;color:var(--danger);font-size:22px;cursor:pointer;min-width:44px;min-height:44px}
 .btn{display:inline-block;padding:13px 20px;border-radius:var(--r);border:1px solid var(--ink);
 background:var(--ink);color:#fff;font:inherit;font-weight:500;cursor:pointer;min-height:50px}
 .btn.ghost{background:var(--card);color:var(--ink);border-color:var(--line)}
@@ -406,6 +415,13 @@ background:var(--ink);color:#fff;font:inherit;font-weight:500;cursor:pointer;min
 .btn:active{transform:scale(.98)}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:20px}
 .totals{margin-top:20px;border-top:2px solid var(--ink);padding-top:12px}
+@media(max-width:700px){.totals{position:sticky;bottom:0;background:var(--bg);padding:10px 0 14px;z-index:5}}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px}
+.kpi b{font-size:22px;display:block;font-variant-numeric:tabular-nums}
+.kpi span{color:var(--muted);font-size:13px}
+.inv:hover{background:var(--raised)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .totals .big{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
 .totals p{margin:4px 0;color:var(--ink2)}
 .inv{display:flex;justify-content:space-between;gap:12px;padding:14px 4px;border-bottom:1px solid var(--line);cursor:pointer}
@@ -421,7 +437,8 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
  body>*{display:none!important}
  #printArea{display:block!important;color:#000;font:14px/1.5 Georgia,"Times New Roman",serif}
  @page{size:A4;margin:14mm}
- .p-head{text-align:center;border-bottom:2.5px solid #000;padding-bottom:8px}
+ .p-head{text-align:center;border-bottom:2.5px solid #000;padding-bottom:8px;position:relative}
+ .p-head img{height:64px;width:auto;object-fit:contain}
  .p-head h1{font-size:28px;margin:0;letter-spacing:.04em}
  .p-head p{margin:1px 0;font-size:12.5px}
  .p-meta{display:flex;justify-content:space-between;margin:14px 0 4px;font-size:14px}
@@ -434,10 +451,11 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
  .p-sign span{border-top:1px solid #000;padding-top:4px;width:200px;text-align:center}
 }
 </style></head><body><div class="wrap">
-<header><h1 id="hTitle">Invoice</h1><p id="hAddr"></p><p id="hContact"></p>
-<p style="margin-top:10px"><span id="who"></span> ·
-<a href="#" onclick="switchPortal(event)">Switch portal</a> ·
-<a href="/logout">Log out</a></p></header>
+<header><img class="logo" id="hLogo" alt="Portal logo">
+<div class="hmain"><h1 id="hTitle">Invoice</h1><p id="hAddr"></p><p id="hContact"></p>
+<div class="who"><span id="who"></span><span class="role" id="whoRole"></span>
+<select id="portalSwitch" aria-label="Switch portal" onchange="switchTo(this.value)"></select>
+<a href="/logout">Log out</a></div></div></header>
 <nav>
 <button id="tabNew" class="on" onclick="show('new')">New invoice</button>
 <button id="tabList" onclick="show('list')">Invoices</button>
@@ -588,13 +606,16 @@ function renderList(){const q=$('search').value.toLowerCase();
   :'<p style="color:var(--muted)">No invoices found.</p>';}
 async function renderReport(){const f=$('rFrom').value,t=$('rTo').value;
  const d=await api('/api/report?portal='+PORTAL+'&from='+f+'&to='+t);
- $('reportBox').innerHTML=`<p><b>${d.invoiceCount}</b> invoices · <b>${fmt(d.totalQty)}</b> pieces ·
-  sales <b>৳${fmt(d.totalSales)}</b></p>
+ $('reportBox').innerHTML=`<div class="kpis">
+  <div class="kpi"><b>${d.invoiceCount}</b><span>Invoices</span></div>
+  <div class="kpi"><b>${fmt(d.totalQty)}</b><span>Pieces sold</span></div>
+  <div class="kpi"><b>৳${fmt(d.totalSales)}</b><span>Total sales</span></div></div>
   <table><thead><tr><th>SL no</th><th>Book</th><th class="num">Pieces</th><th class="num">Amount</th></tr></thead>
   <tbody>${d.books.map(b=>`<tr><td>${esc(b.code)||'—'}</td><td>${esc(b.name)}</td>
   <td class="num">${fmt(b.qty)}</td><td class="num">৳${fmt(b.amount)}</td></tr>`).join('')}</tbody></table>`;}
 function printInvoice(inv){
- $('printArea').innerHTML=`<div class="p-head"><h1>${esc(HEADER.title)}</h1>
+ $('printArea').innerHTML=`<div class="p-head"><img src="/logo/${PORTAL}.png" alt="">
+ <h1>${esc(HEADER.title)}</h1>
  <p>${esc(HEADER.address)}</p>
  <p>Cell: ${esc(HEADER.cell)} · Email: ${esc(HEADER.email)} · Web: ${esc(HEADER.web)}</p></div>
  <div class="p-meta"><span><b>Memo No:</b> ${inv.memoNo}</span><span><b>Date:</b> ${inv.date}</span></div>
@@ -610,7 +631,7 @@ function printInvoice(inv){
  <p class="p-words">In words: ${esc(inv.inWords)}</p>
  <div class="p-sign"><span>Customer signature</span><span>${esc(HEADER.sign)}</span></div>`;
  window.print();}
-function switchPortal(e){e.preventDefault();location.href='/login';}
+function switchTo(p){if(p&&p!==PORTAL)location.href='/login?portal='+p;}
 async function renderUsers(){const d=await api('/api/users');
  $('userList').innerHTML=d.users.map(u=>`<div class="inv" onclick="editUser('${esc(u.username)}','${u.role}','${u.portals.join(',')}',${u.active})">
  <div><b>${esc(u.username)}</b> · ${u.role}<small>${u.portals.join(', ')}${u.active?'':' · disabled'}</small></div>
@@ -629,10 +650,16 @@ async function saveSettings(){try{const d=await api('/api/settings',{method:'POS
  headers:{'Content-Type':'application/json'},body:JSON.stringify({portal:PORTAL,title:$('sTitle').value,
  address:$('sAddr').value,cell:$('sCell').value,email:$('sEmail').value,web:$('sWeb').value,sign:$('sSign').value})});
  HEADER=d.portal;applyHeader();msg('Header saved',true);}catch(e){msg(e.message);}}
-function applyHeader(){$('hTitle').textContent=HEADER.name;
+function applyHeader(){document.body.dataset.portal=PORTAL;
+ $('hLogo').src='/logo/'+PORTAL+'.png';$('hLogo').alt=HEADER.name+' logo';
+ $('hTitle').textContent=HEADER.name;
  $('hAddr').textContent=HEADER.address+' · Cell '+HEADER.cell;
  $('hContact').textContent=HEADER.email+' · '+HEADER.web;
- $('who').textContent=ME.username+' ('+ME.role+')';}
+ $('who').textContent=ME.username;$('whoRole').textContent=ME.role;
+ const names={qna:'QNA Publication',hulkenstein:'Hulkenstein'};
+ $('portalSwitch').innerHTML=ME.portals.map(p=>
+  `<option value="${p}"${p===PORTAL?' selected':''}>${names[p]||p}</option>`).join('');
+ $('portalSwitch').style.display=ME.portals.length>1?'':'none';}
 (async()=>{try{ME=await api('/api/me');PORTAL=ME.portal;HEADER=ME.header;
  if(ME.role==='admin'){$('tabUsers').style.display='';$('tabSettings').style.display='';}
  if(ME.role!=='admin')$('btnDel').remove();
@@ -647,6 +674,11 @@ LOGIN = """<!doctype html><html><head><meta charset="utf-8">
 p{color:#5e554a;margin:0 0 16px}.portal{display:block;width:100%;text-align:left;padding:16px;margin:0 0 10px;
 border:1px solid rgba(31,27,22,.16);border-radius:10px;background:#fdfbf7;font:inherit;cursor:pointer;min-height:56px}
 .portal b{font-size:17px}.portal small{display:block;color:#7b7266}
+.portal{display:flex;gap:14px;align-items:center}
+.portal img{height:48px;width:72px;object-fit:contain;background:#fff;border-radius:6px;padding:3px}
+input{font-size:16px}
+button.go{cursor:pointer}button.go:active{transform:scale(.99)}
+.portal:focus-visible,input:focus,button.go:focus-visible{outline:2px solid #14532d;outline-offset:1px}
 .portal.on{border-color:#1d5c3f;outline:2px solid #1d5c3f}
 input{width:100%;box-sizing:border-box;padding:14px;margin:0 0 10px;border:1px solid rgba(31,27,22,.2);
 border-radius:10px;background:#fdfbf7;font:inherit;min-height:52px}
@@ -654,8 +686,8 @@ button.go{width:100%;padding:14px;border:0;border-radius:10px;background:#1d5c3f
 font:inherit;font-weight:600;min-height:52px}.err{color:#b3261e;min-height:22px}
 footer{color:#7b7266;font-size:12.5px;margin-top:28px}</style></head>
 <body><div class="box"><h1>Invoice portal</h1><p>Which portal do you want to log into?</p>
-<button class="portal" id="p-qna" onclick="pick('qna')"><b>QNA Publication</b><small>Book invoices and memo</small></button>
-<button class="portal" id="p-hulkenstein" onclick="pick('hulkenstein')"><b>Hulkenstein</b><small>Company invoices and memo</small></button>
+<button class="portal" id="p-qna" onclick="pick('qna')"><img src="/logo/qna.png" alt="QNA Publication logo"><span><b>QNA Publication</b><small>Book invoices and memo</small></span></button>
+<button class="portal" id="p-hulkenstein" onclick="pick('hulkenstein')"><img src="/logo/hulkenstein.png" alt="Hulkenstein logo"><span><b>Hulkenstein</b><small>Company invoices and memo</small></span></button>
 <form id="f" style="display:none;margin-top:18px">
 <input id="u" placeholder="Username" autocomplete="username">
 <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
@@ -664,6 +696,8 @@ footer{color:#7b7266;font-size:12.5px;margin-top:28px}</style></head>
 <footer>Design system: unslop by @heydamir</footer></div>
 <script>
 let PORTAL=null;
+const pre=new URLSearchParams(location.search).get('portal');
+if(pre==='qna'||pre==='hulkenstein')pick(pre);
 function pick(p){PORTAL=p;document.querySelectorAll('.portal').forEach(b=>b.classList.remove('on'));
  document.getElementById('p-'+p).classList.add('on');
  document.getElementById('f').style.display='';document.getElementById('u').focus();}
@@ -708,6 +742,16 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); q = parse_qs(u.query)
         if u.path == "/healthz": return self.json(200, {"ok": True, "store": STORE.kind})
+        if u.path in ("/logo/qna.png", "/logo/hulkenstein.png"):
+            import os
+            f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets",
+                             u.path.rsplit("/", 1)[-1])
+            try:
+                with open(f, "rb") as fh: data = fh.read()
+            except OSError:
+                return self.json(404, {"error": "logo not found"})
+            return self.send_body(200, data, "image/png",
+                                  {"Cache-Control": "public, max-age=86400"})
         if u.path == "/login":
             return self.send_body(200, LOGIN, "text/html; charset=utf-8")
         if u.path == "/logout":
