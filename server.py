@@ -1,75 +1,47 @@
 #!/usr/bin/env python3
-"""QNA Publication invoicing. Python stdlib only.
-Data store: private GitHub repo invoices.json via Contents API (durable),
-falls back to local data.json when GITHUB_TOKEN/DATA_REPO are not set."""
-import base64, hashlib, hmac, json, os, threading, time, urllib.request, urllib.error, uuid
+"""QNA / Hulkenstein multi-portal invoicing.
+Store: Postgres when DATABASE_URL is set (TrueNAS), else private GitHub
+repo JSON / local data.json (Render fallback). Login: portal chooser +
+username/password, roles admin/user. Design system: unslop by @heydamir."""
+import base64, hashlib, hmac, json, os, secrets, threading, time
+import urllib.request, urllib.error, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 PIN = os.environ.get("APP_PIN", "")
 GH_TOKEN = os.environ.get("GITHUB_TOKEN", "")
-DATA_REPO = os.environ.get("DATA_REPO", "")  # owner/repo
+DATA_REPO = os.environ.get("DATA_REPO", "")
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 PORT = int(os.environ.get("PORT", "8000"))
+SECRET = os.environ.get("SESSION_SECRET") or hashlib.sha256(
+    ("portal-secret:" + (ADMIN_PASSWORD or PIN or DATABASE_URL or "dev")).encode()).hexdigest()
 LOCK = threading.Lock()
-_cache = {"data": None, "sha": None, "at": 0}
 
-# ---------- storage ----------
-def gh(method, path, body=None):
-    req = urllib.request.Request("https://api.github.com" + path,
-        data=json.dumps(body).encode() if body is not None else None, method=method,
-        headers={"Authorization": "Bearer " + GH_TOKEN, "Accept": "application/vnd.github+json",
-                 "Content-Type": "application/json", "User-Agent": "qna-invoice"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.status, json.loads(r.read() or b"{}")
-
-def load(force=False):
-    if _cache["data"] is not None and not force and time.time() - _cache["at"] < 20:
-        return _cache["data"]
-    if GH_TOKEN and DATA_REPO:
-        try:
-            _, d = gh("GET", f"/repos/{DATA_REPO}/contents/invoices.json")
-            data = json.loads(base64.b64decode(d["content"]).decode())
-            _cache.update(data=data, sha=d["sha"], at=time.time())
-            return data
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                _cache.update(data={"invoices": []}, sha=None, at=time.time())
-                return _cache["data"]
-            raise
-    try:
-        with open(os.path.join(os.path.dirname(__file__), "data.json")) as f:
-            data = json.load(f)
-    except Exception:
-        data = {"invoices": []}
-    _cache.update(data=data, sha=None, at=time.time())
-    return data
-
-def save(data):
-    if GH_TOKEN and DATA_REPO:
-        body = {"message": "invoice update",
-                "content": base64.b64encode(json.dumps(data, ensure_ascii=False, indent=1).encode()).decode()}
-        if _cache["sha"]:
-            body["sha"] = _cache["sha"]
-        _, d = gh("PUT", f"/repos/{DATA_REPO}/contents/invoices.json", body)
-        _cache.update(data=data, sha=d["content"]["sha"], at=time.time())
-    else:
-        with open(os.path.join(os.path.dirname(__file__), "data.json"), "w") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
-        _cache.update(data=data, at=time.time())
-
-def mutate(fn):
-    """fn(data) -> result. Retries on GitHub sha conflict."""
-    with LOCK:
-        for attempt in range(4):
-            data = json.loads(json.dumps(load(force=attempt > 0)))
-            result = fn(data)
-            try:
-                save(data)
-                return result
-            except urllib.error.HTTPError as e:
-                if e.code in (409, 422) and attempt < 3:
-                    continue
-                raise
+PORTALS = {
+ "qna": {"id": "qna", "name": "QNA Publication", "title": "QNA PUBLICATION",
+   "address": "15 Dhakeshwari Road, Lalbag, Dhaka", "cell": "01787852989",
+   "email": "QNAPUBLICATIONS@GMAIL.COM", "web": "WWW.HULKENSTEIN.COM/QNAPUBLICATION",
+   "sign": "For QNA Publication", "firstMemo": 4832},
+ "hulkenstein": {"id": "hulkenstein", "name": "Hulkenstein", "title": "HULKENSTEIN LIMITED",
+   "address": "15 Dhakeshwari Road, Lalbag, Dhaka", "cell": "01787852989",
+   "email": "QNAPUBLICATIONS@GMAIL.COM", "web": "WWW.HULKENSTEIN.COM",
+   "sign": "For Hulkenstein Limited", "firstMemo": 1},
+}
+SEED = [
+ {"memoNo":4829,"date":"2026-12-27","name":"OnnoRokom Web Service","cell":"","address":"","items":[
+  {"code":"183","name":"HSC MCQ Math 2nd","qty":20,"rate":338},{"code":"184","name":"HSC MCQ Math 1st","qty":20,"rate":338},
+  {"code":"188","name":"HSC MCQ Chemistry 2nd","qty":20,"rate":338},{"code":"191","name":"HSC MCQ Physics 2nd","qty":20,"rate":338},
+  {"code":"195","name":"Book 195","qty":17,"rate":584.5},{"code":"254","name":"SSC Business","qty":9,"rate":649.5},
+  {"code":"255","name":"HSC MCQ Physics","qty":20,"rate":338},{"code":"192","name":"Book 192","qty":14,"rate":584.5}]},
+ {"memoNo":4830,"date":"2026-12-28","name":"OnnoRokom Web Service","cell":"","address":"","items":[
+  {"code":"060","name":"Eng Math","qty":1,"rate":455},{"code":"435","name":"Bangla 2nd Paper","qty":239,"rate":221},
+  {"code":"700","name":"SUST Highlight","qty":3,"rate":149},{"code":"176","name":"SSC MCQ Physics","qty":3,"rate":357},
+  {"code":"177","name":"SSC MCQ H. Math","qty":1,"rate":357},{"code":"183","name":"HSC MCQ Biology 2","qty":2,"rate":338},
+  {"code":"617","name":"HSC Biology Bundle","qty":4,"rate":676},{"code":"621","name":"SSC MCQ Bundle","qty":10,"rate":1787}]},
+ {"memoNo":4831,"date":"2026-12-28","name":"Nupur Book Center","cell":"","address":"","items":[
+  {"code":"","name":"Bangla 2nd Paper","qty":100,"rate":221}]}]
 
 # ---------- helpers ----------
 ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
@@ -83,14 +55,12 @@ def words(n):
         if n >= div:
             return words(n // div) + " " + name + ("" if n % div == 0 else " " + words(n % div))
     return str(n)
-
 def in_words(amount):
     taka = int(amount); paisa = round((amount - taka) * 100)
     s = words(taka).capitalize() + " taka"
     if paisa: s += " and " + words(paisa) + " paisa"
     return s + " only"
-
-def clean_invoice(raw, existing_id=None):
+def clean_invoice(raw, portal, existing_id=None):
     items = []
     for it in raw.get("items", []):
         qty = float(it.get("qty") or 0); rate = float(it.get("rate") or 0)
@@ -101,25 +71,309 @@ def clean_invoice(raw, existing_id=None):
     if not items: raise ValueError("Add at least one book line")
     total_qty = sum(i["qty"] for i in items)
     total = round(sum(i["amount"] for i in items), 2)
-    return {"id": existing_id or uuid.uuid4().hex[:12],
+    return {"id": existing_id or uuid.uuid4().hex[:12], "portal": portal,
             "memoNo": int(raw["memoNo"]), "date": str(raw["date"]),
             "name": str(raw.get("name", "")).strip(), "cell": str(raw.get("cell", "")).strip(),
             "address": str(raw.get("address", "")).strip(), "items": items,
             "totalQty": total_qty, "total": total, "inWords": in_words(total)}
-
-def auth_ok(handler):
-    if not PIN: return True
+def hash_pw(pw):
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, 200_000)
+    return "pbkdf2$200000$" + base64.b64encode(salt).decode() + "$" + base64.b64encode(dk).decode()
+def check_pw(pw, stored):
+    try:
+        _, iters, salt, dk = stored.split("$")
+        got = hashlib.pbkdf2_hmac("sha256", pw.encode(), base64.b64decode(salt), int(iters))
+        return hmac.compare_digest(got, base64.b64decode(dk))
+    except Exception:
+        return False
+def make_session(user, portal):
+    payload = base64.urlsafe_b64encode(json.dumps(
+        {"u": user, "p": portal, "exp": int(time.time()) + 30 * 86400}).encode()).decode()
+    sig = hmac.new(SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return payload + "." + sig
+def read_session(handler):
     for part in handler.headers.get("Cookie", "").split(";"):
         if "=" in part:
             k, v = part.strip().split("=", 1)
-            if k == "qna" and hmac.compare_digest(v, hashlib.sha256(("qna:" + PIN).encode()).hexdigest()):
-                return True
-    return False
+            if k == "portal" and "." in v:
+                payload, sig = v.rsplit(".", 1)
+                want = hmac.new(SECRET.encode(), payload.encode(), hashlib.sha256).hexdigest()
+                if hmac.compare_digest(sig, want):
+                    try:
+                        d = json.loads(base64.urlsafe_b64decode(payload))
+                        if d["exp"] > time.time(): return d
+                    except Exception: pass
+    return None
+_fails = {}
+def locked(key):
+    rec = _fails.get(key)
+    return bool(rec and rec[0] >= 5 and time.time() - rec[1] < 600)
+def note_fail(key):
+    n, _ = _fails.get(key, (0, 0)); _fails[key] = (n + 1, time.time())
+def clear_fail(key): _fails.pop(key, None)
 
-# ---------- page ----------
+# ---------- JSON store (Render fallback) ----------
+_cache = {"data": None, "sha": None, "at": 0}
+def gh(method, path, body=None):
+    req = urllib.request.Request("https://api.github.com" + path,
+        data=json.dumps(body).encode() if body is not None else None, method=method,
+        headers={"Authorization": "Bearer " + GH_TOKEN, "Accept": "application/vnd.github+json",
+                 "Content-Type": "application/json", "User-Agent": "qna-invoice"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.status, json.loads(r.read() or b"{}")
+def json_load(force=False):
+    if _cache["data"] is not None and not force and time.time() - _cache["at"] < 20:
+        return _cache["data"]
+    if GH_TOKEN and DATA_REPO:
+        try:
+            _, d = gh("GET", f"/repos/{DATA_REPO}/contents/invoices.json")
+            data = json.loads(base64.b64decode(d["content"]).decode())
+            _cache.update(data=data, sha=d["sha"], at=time.time()); return data
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                _cache.update(data={"invoices": []}, sha=None, at=time.time()); return _cache["data"]
+            raise
+    try:
+        with open(os.path.join(os.path.dirname(__file__), "data.json")) as f: data = json.load(f)
+    except Exception: data = {"invoices": []}
+    _cache.update(data=data, sha=None, at=time.time()); return data
+def json_save(data):
+    if GH_TOKEN and DATA_REPO:
+        body = {"message": "invoice update",
+                "content": base64.b64encode(json.dumps(data, ensure_ascii=False, indent=1).encode()).decode()}
+        if _cache["sha"]: body["sha"] = _cache["sha"]
+        _, d = gh("PUT", f"/repos/{DATA_REPO}/contents/invoices.json", body)
+        _cache.update(data=data, sha=d["content"]["sha"], at=time.time())
+    else:
+        with open(os.path.join(os.path.dirname(__file__), "data.json"), "w") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        _cache.update(data=data, at=time.time())
+def migrate_json(data):
+    data.setdefault("portals", json.loads(json.dumps(PORTALS)))
+    data.setdefault("users", [])
+    for inv in data.get("invoices", []): inv.setdefault("portal", "qna")
+    return data
+class JsonStore:
+    kind = "json"
+    def init(self):
+        with LOCK:
+            data = migrate_json(json_load(force=True))
+            changed = self._bootstrap(data)
+            if changed: json_save(data)
+    def _bootstrap(self, data):
+        if data["users"]: return False
+        pw = ADMIN_PASSWORD or PIN
+        if not pw: return False
+        data["users"].append({"username": ADMIN_USER, "pw": hash_pw(pw), "role": "admin",
+                              "portals": list(PORTALS), "active": True})
+        return True
+    def _mutate(self, fn):
+        with LOCK:
+            for attempt in range(4):
+                data = migrate_json(json.loads(json.dumps(json_load(force=attempt > 0))))
+                result = fn(data)
+                try: json_save(data); return result
+                except urllib.error.HTTPError as e:
+                    if e.code in (409, 422) and attempt < 3: continue
+                    raise
+    def portals(self): return migrate_json(json_load())["portals"]
+    def set_portal(self, pid, fields):
+        def fn(data):
+            data["portals"][pid].update(fields); return data["portals"][pid]
+        return self._mutate(fn)
+    def get_user(self, username):
+        for u in migrate_json(json_load())["users"]:
+            if u["username"] == username: return u
+        return None
+    def list_users(self):
+        return [{k: u[k] for k in ("username", "role", "portals", "active")}
+                for u in migrate_json(json_load())["users"]]
+    def upsert_user(self, user):
+        def fn(data):
+            for i, u in enumerate(data["users"]):
+                if u["username"] == user["username"]:
+                    data["users"][i] = {**u, **user}; return True
+            data["users"].append(user); return True
+        return self._mutate(fn)
+    def invoices(self, portal):
+        return [i for i in migrate_json(json_load())["invoices"] if i["portal"] == portal]
+    def add_invoice(self, inv):
+        def fn(data):
+            if any(i["portal"] == inv["portal"] and i["memoNo"] == inv["memoNo"] for i in data["invoices"]):
+                raise ValueError(f"Memo {inv['memoNo']} already exists in this portal")
+            data["invoices"].append(inv); return inv
+        return self._mutate(fn)
+    def update_invoice(self, inv):
+        def fn(data):
+            if any(i["portal"] == inv["portal"] and i["memoNo"] == inv["memoNo"] and i["id"] != inv["id"]
+                   for i in data["invoices"]):
+                raise ValueError(f"Memo {inv['memoNo']} already exists in this portal")
+            for idx, old in enumerate(data["invoices"]):
+                if old["id"] == inv["id"] and old["portal"] == inv["portal"]:
+                    data["invoices"][idx] = inv; return inv
+            raise KeyError("invoice not found")
+        return self._mutate(fn)
+    def delete_invoice(self, portal, iid):
+        def fn(data):
+            before = len(data["invoices"])
+            data["invoices"] = [i for i in data["invoices"]
+                                if not (i["id"] == iid and i["portal"] == portal)]
+            if len(data["invoices"]) == before: raise KeyError("invoice not found")
+            return {"deleted": iid}
+        return self._mutate(fn)
+
+# ---------- Postgres store ----------
+class PgStore:
+    kind = "postgres"
+    def __init__(self, url):
+        import psycopg
+        self.psycopg = psycopg; self.url = url
+    def conn(self):
+        return self.psycopg.connect(self.url, autocommit=True)
+    def init(self):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("""CREATE TABLE IF NOT EXISTS portals(
+              id TEXT PRIMARY KEY, name TEXT, title TEXT, address TEXT, cell TEXT,
+              email TEXT, web TEXT, sign TEXT, first_memo INTEGER)""")
+            cur.execute("""CREATE TABLE IF NOT EXISTS app_users(
+              id SERIAL PRIMARY KEY, username TEXT UNIQUE NOT NULL, pw TEXT NOT NULL,
+              role TEXT NOT NULL DEFAULT 'user', portals TEXT[] NOT NULL DEFAULT '{}',
+              active BOOLEAN NOT NULL DEFAULT TRUE)""")
+            cur.execute("""CREATE TABLE IF NOT EXISTS portal_invoices(
+              id TEXT PRIMARY KEY, portal_id TEXT NOT NULL REFERENCES portals(id),
+              memo_no INTEGER NOT NULL, date DATE NOT NULL, name TEXT, cell TEXT, address TEXT,
+              total_qty NUMERIC, total NUMERIC, UNIQUE(portal_id, memo_no))""")
+            cur.execute("""CREATE TABLE IF NOT EXISTS portal_invoice_items(
+              id SERIAL PRIMARY KEY, invoice_id TEXT NOT NULL
+                REFERENCES portal_invoices(id) ON DELETE CASCADE,
+              code TEXT, name TEXT, qty NUMERIC, rate NUMERIC, amount NUMERIC)""")
+            for p in PORTALS.values():
+                cur.execute("""INSERT INTO portals VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                  ON CONFLICT (id) DO NOTHING""",
+                  (p["id"], p["name"], p["title"], p["address"], p["cell"], p["email"],
+                   p["web"], p["sign"], p["firstMemo"]))
+            cur.execute("SELECT count(*) FROM app_users")
+            if cur.fetchone()[0] == 0 and (ADMIN_PASSWORD or PIN):
+                cur.execute("INSERT INTO app_users(username,pw,role,portals) VALUES (%s,%s,'admin',%s)",
+                            (ADMIN_USER, hash_pw(ADMIN_PASSWORD or PIN), list(PORTALS)))
+            cur.execute("SELECT count(*) FROM portal_invoices WHERE portal_id='qna'")
+            if cur.fetchone()[0] == 0:
+                imported = self._import_legacy(cur)
+                if not imported:
+                    for raw in SEED:
+                        self._insert(cur, clean_invoice(raw, "qna", existing_id=f"seed{raw['memoNo']}"))
+    def _import_legacy(self, cur):
+        """Import Apon's hand-made invoices/invoice_items tables into QNA portal."""
+        cur.execute("""SELECT count(*) FROM information_schema.tables
+                       WHERE table_schema='public' AND table_name='invoices'""")
+        if cur.fetchone()[0] == 0: return False
+        cur.execute("SELECT memo_no, date, name, cell, address FROM invoices ORDER BY memo_no")
+        rows = cur.fetchall()
+        if not rows: return False
+        for memo_no, date, name, cell, address in rows:
+            cur.execute("""SELECT sl_no, particular, quantity, rate FROM invoice_items
+                           WHERE memo_no=%s ORDER BY id""", (memo_no,))
+            items = [{"code": r[0] or "", "name": r[1], "qty": float(r[2]), "rate": float(r[3])}
+                     for r in cur.fetchall()]
+            inv = clean_invoice({"memoNo": memo_no, "date": str(date), "name": name or "",
+                                 "cell": cell or "", "address": address or "", "items": items},
+                                "qna", existing_id=f"seed{memo_no}")
+            self._insert(cur, inv)
+        return True
+    def _insert(self, cur, inv):
+        cur.execute("""INSERT INTO portal_invoices VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (inv["id"], inv["portal"], inv["memoNo"], inv["date"], inv["name"],
+                     inv["cell"], inv["address"], inv["totalQty"], inv["total"]))
+        for it in inv["items"]:
+            cur.execute("""INSERT INTO portal_invoice_items(invoice_id,code,name,qty,rate,amount)
+                           VALUES (%s,%s,%s,%s,%s,%s)""",
+                        (inv["id"], it["code"], it["name"], it["qty"], it["rate"], it["amount"]))
+    def portals(self):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("SELECT id,name,title,address,cell,email,web,sign,first_memo FROM portals")
+            return {r[0]: {"id": r[0], "name": r[1], "title": r[2], "address": r[3], "cell": r[4],
+                           "email": r[5], "web": r[6], "sign": r[7], "firstMemo": r[8]}
+                    for r in cur.fetchall()}
+    def set_portal(self, pid, f):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("""UPDATE portals SET title=%s,address=%s,cell=%s,email=%s,web=%s,sign=%s
+                           WHERE id=%s""", (f["title"], f["address"], f["cell"], f["email"],
+                                            f["web"], f["sign"], pid))
+        return self.portals()[pid]
+    def get_user(self, username):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("SELECT username,pw,role,portals,active FROM app_users WHERE username=%s",
+                        (username,))
+            r = cur.fetchone()
+            return {"username": r[0], "pw": r[1], "role": r[2], "portals": list(r[3]),
+                    "active": r[4]} if r else None
+    def list_users(self):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("SELECT username,role,portals,active FROM app_users ORDER BY username")
+            return [{"username": r[0], "role": r[1], "portals": list(r[2]), "active": r[3]}
+                    for r in cur.fetchall()]
+    def upsert_user(self, user):
+        with self.conn() as c, c.cursor() as cur:
+            if "pw" in user:
+                cur.execute("""INSERT INTO app_users(username,pw,role,portals,active)
+                  VALUES (%s,%s,%s,%s,%s) ON CONFLICT (username) DO UPDATE
+                  SET pw=EXCLUDED.pw, role=EXCLUDED.role, portals=EXCLUDED.portals,
+                      active=EXCLUDED.active""",
+                  (user["username"], user["pw"], user["role"], user["portals"], user["active"]))
+            else:
+                cur.execute("""UPDATE app_users SET role=%s, portals=%s, active=%s
+                               WHERE username=%s""",
+                            (user["role"], user["portals"], user["active"], user["username"]))
+        return True
+    def invoices(self, portal):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("""SELECT id,memo_no,date,name,cell,address,total_qty,total
+                           FROM portal_invoices WHERE portal_id=%s ORDER BY memo_no""", (portal,))
+            out = []
+            for r in cur.fetchall():
+                cur.execute("""SELECT code,name,qty,rate,amount FROM portal_invoice_items
+                               WHERE invoice_id=%s ORDER BY id""", (r[0],))
+                items = [{"code": i[0] or "", "name": i[1], "qty": float(i[2]),
+                          "rate": float(i[3]), "amount": float(i[4])} for i in cur.fetchall()]
+                out.append({"id": r[0], "portal": portal, "memoNo": r[1], "date": str(r[2]),
+                            "name": r[3] or "", "cell": r[4] or "", "address": r[5] or "",
+                            "items": items, "totalQty": float(r[6]), "total": float(r[7]),
+                            "inWords": in_words(float(r[7]))})
+            return out
+    def add_invoice(self, inv):
+        try:
+            with self.conn() as c, c.cursor() as cur: self._insert(cur, inv)
+        except self.psycopg.errors.UniqueViolation:
+            raise ValueError(f"Memo {inv['memoNo']} already exists in this portal")
+        return inv
+    def update_invoice(self, inv):
+        try:
+            with self.conn() as c, c.cursor() as cur:
+                cur.execute("""UPDATE portal_invoices SET memo_no=%s,date=%s,name=%s,cell=%s,
+                  address=%s,total_qty=%s,total=%s WHERE id=%s AND portal_id=%s""",
+                  (inv["memoNo"], inv["date"], inv["name"], inv["cell"], inv["address"],
+                   inv["totalQty"], inv["total"], inv["id"], inv["portal"]))
+                if cur.rowcount == 0: raise KeyError("invoice not found")
+                cur.execute("DELETE FROM portal_invoice_items WHERE invoice_id=%s", (inv["id"],))
+                for it in inv["items"]:
+                    cur.execute("""INSERT INTO portal_invoice_items(invoice_id,code,name,qty,rate,amount)
+                                   VALUES (%s,%s,%s,%s,%s,%s)""",
+                                (inv["id"], it["code"], it["name"], it["qty"], it["rate"], it["amount"]))
+        except self.psycopg.errors.UniqueViolation:
+            raise ValueError(f"Memo {inv['memoNo']} already exists in this portal")
+        return inv
+    def delete_invoice(self, portal, iid):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("DELETE FROM portal_invoices WHERE id=%s AND portal_id=%s", (iid, portal))
+            if cur.rowcount == 0: raise KeyError("invoice not found")
+        return {"deleted": iid}
+
+STORE = PgStore(DATABASE_URL) if DATABASE_URL else JsonStore()
+
 PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>QNA Publication — Invoice</title>
+<title>Invoice Portal</title>
 <style>
 :root{--bg:#f7f4ee;--card:#fdfbf7;--raised:#efe9df;--ink:#1f1b16;--ink2:#5e554a;--muted:#7b7266;
 --line:rgba(31,27,22,.12);--accent:#1d5c3f;--accent-ink:#fff;--danger:#b3261e;--r:10px}
@@ -180,13 +434,16 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
  .p-sign span{border-top:1px solid #000;padding-top:4px;width:200px;text-align:center}
 }
 </style></head><body><div class="wrap">
-<header><h1>QNA Publication</h1>
-<p>15 Dhakeshwari Road, Lalbag, Dhaka · Cell 01787852989</p>
-<p>QNAPUBLICATIONS@GMAIL.COM · WWW.HULKENSTEIN.COM/QNAPUBLICATION</p></header>
+<header><h1 id="hTitle">Invoice</h1><p id="hAddr"></p><p id="hContact"></p>
+<p style="margin-top:10px"><span id="who"></span> ·
+<a href="#" onclick="switchPortal(event)">Switch portal</a> ·
+<a href="/logout">Log out</a></p></header>
 <nav>
 <button id="tabNew" class="on" onclick="show('new')">New invoice</button>
 <button id="tabList" onclick="show('list')">Invoices</button>
 <button id="tabReport" onclick="show('report')">Book report</button>
+<button id="tabUsers" onclick="show('users')" style="display:none">Users</button>
+<button id="tabSettings" onclick="show('settings')" style="display:none">Settings</button>
 </nav>
 <div id="msg" class="msg"></div>
 
@@ -230,11 +487,31 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <div id="reportBox" style="margin-top:16px"></div>
 </section>
 
-<footer>QNA Publication invoice system · Design system: unslop by @heydamir</footer>
+<section id="viewUsers" style="display:none">
+<div id="userList"></div>
+<label style="margin-top:24px">Username</label><input id="uName" autocomplete="off">
+<label>Password (leave blank to keep current)</label><input id="uPass" type="password" autocomplete="new-password">
+<label>Role</label><select id="uRole" style="width:100%;padding:12px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);font:inherit;min-height:48px">
+<option value="user">User</option><option value="admin">Admin</option></select>
+<label>Portal access</label>
+<div style="display:flex;gap:20px;padding:6px 0">
+<label style="margin:0"><input type="checkbox" id="uQna" style="width:auto;min-height:auto"> QNA Publication</label>
+<label style="margin:0"><input type="checkbox" id="uHulk" style="width:auto;min-height:auto"> Hulkenstein</label></div>
+<label><input type="checkbox" id="uActive" checked style="width:auto;min-height:auto"> Active</label>
+<div class="row"><button class="btn green" onclick="saveUser()">Save user</button></div>
+</section>
+<section id="viewSettings" style="display:none">
+<p style="color:var(--ink2)">Memo header for this portal.</p>
+<label>Title</label><input id="sTitle"><label>Address</label><input id="sAddr">
+<label>Cell</label><input id="sCell"><label>Email</label><input id="sEmail">
+<label>Web</label><input id="sWeb"><label>Signature line</label><input id="sSign">
+<div class="row"><button class="btn green" onclick="saveSettings()">Save header</button></div>
+</section>
+<footer>Invoice portal system · Design system: unslop by @heydamir</footer>
 </div>
 <div id="printArea"></div>
 <script>
-let INVOICES=[],BOOKS=[],EDIT_ID=null;
+let INVOICES=[],BOOKS=[],EDIT_ID=null,ME=null,PORTAL=null,HEADER=null;
 const $=id=>document.getElementById(id);
 const fmt=n=>Number(n).toLocaleString('en-IN',{maximumFractionDigits:2});
 function msg(t,ok){const m=$('msg');m.textContent=t;m.className='msg '+(ok?'ok':'err');
@@ -242,13 +519,13 @@ function msg(t,ok){const m=$('msg');m.textContent=t;m.className='msg '+(ok?'ok':
 async function api(path,opt){const r=await fetch(path,opt);
  if(r.status===401){location.href='/login';throw new Error('login');}
  const d=await r.json();if(!r.ok)throw new Error(d.error||'Something went wrong');return d;}
-async function loadAll(){const d=await api('/api/invoices');INVOICES=d.invoices;BOOKS=d.books;
+async function loadAll(){const d=await api('/api/invoices?portal='+PORTAL);INVOICES=d.invoices;BOOKS=d.books;
  $('bookList').innerHTML=BOOKS.map(b=>`<option value="${esc(b.code)}">${esc(b.name)} — ৳${b.rate}</option>`).join('');}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-function show(v){['new','list','report'].forEach(x=>{
+function show(v){['new','list','report','users','settings'].forEach(x=>{
  $('view'+x[0].toUpperCase()+x.slice(1)).style.display=x===v?'':'none';
  $('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===v);});
- if(v==='list')renderList();if(v==='report')renderReport();}
+ if(v==='list')renderList();if(v==='report')renderReport();if(v==='users')renderUsers();if(v==='settings')fillSettings();}
 function addRow(it={}){const tr=document.createElement('tr');
  tr.innerHTML=`<td><input class="c-code" list="bookList" value="${esc(it.code||'')}" autocomplete="off"></td>
  <td><input class="c-name" value="${esc(it.name||'')}" autocomplete="off"></td>
@@ -280,12 +557,12 @@ function calc(){let tq=0,ta=0;[...$('items').rows].forEach(tr=>{
  tr.querySelector('.amt').textContent=fmt(q*r);tq+=q;ta+=q*r;});
  $('tQty').textContent=fmt(tq);$('tAmt').textContent=fmt(ta);
  $('tWords').textContent=ta?("In words: "+inWords(ta)):"";return{tq,ta};}
-function nextMemo(){return INVOICES.length?Math.max(...INVOICES.map(i=>i.memoNo))+1:4832;}
-function resetForm(){EDIT_ID=null;$('btnDel').style.display='none';
+function nextMemo(){return INVOICES.length?Math.max(...INVOICES.map(i=>i.memoNo))+1:(HEADER?HEADER.firstMemo:1);}
+function resetForm(){EDIT_ID=null;if($('btnDel'))$('btnDel').style.display='none';
  $('fMemo').value=nextMemo();$('fDate').value=new Date().toISOString().slice(0,10);
  $('fName').value=$('fCell').value=$('fAddr').value='';$('items').innerHTML='';
  addRow();addRow();addRow();calc();}
-async function save(print){const body={memoNo:$('fMemo').value,date:$('fDate').value,
+async function save(print){const body={portal:PORTAL,memoNo:$('fMemo').value,date:$('fDate').value,
  name:$('fName').value,cell:$('fCell').value,address:$('fAddr').value,items:readItems()};
  try{const d=EDIT_ID?await api('/api/invoices/'+EDIT_ID,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
    :await api('/api/invoices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -294,10 +571,10 @@ async function save(print){const body={memoNo:$('fMemo').value,date:$('fDate').v
  }catch(e){msg(e.message);}}
 async function delCurrent(){if(!EDIT_ID)return;
  if(!confirm('Delete memo '+$('fMemo').value+'? This cannot be undone.'))return;
- try{await api('/api/invoices/'+EDIT_ID,{method:'DELETE'});await loadAll();
+ try{await api('/api/invoices/'+EDIT_ID+'?portal='+PORTAL,{method:'DELETE'});await loadAll();
   msg('Invoice deleted',true);resetForm();}catch(e){msg(e.message);}}
 function openInvoice(id){const inv=INVOICES.find(i=>i.id===id);if(!inv)return;
- EDIT_ID=id;$('btnDel').style.display='';
+ EDIT_ID=id;if($('btnDel'))$('btnDel').style.display='';
  $('fMemo').value=inv.memoNo;$('fDate').value=inv.date;$('fName').value=inv.name;
  $('fCell').value=inv.cell;$('fAddr').value=inv.address;$('items').innerHTML='';
  inv.items.forEach(addRow);addRow();calc();show('new');}
@@ -310,16 +587,16 @@ function renderList(){const q=$('search').value.toLowerCase();
   <div class="amt">৳${fmt(i.total)}<small>tap to open</small></div></div>`).join('')
   :'<p style="color:var(--muted)">No invoices found.</p>';}
 async function renderReport(){const f=$('rFrom').value,t=$('rTo').value;
- const d=await api('/api/report?from='+f+'&to='+t);
+ const d=await api('/api/report?portal='+PORTAL+'&from='+f+'&to='+t);
  $('reportBox').innerHTML=`<p><b>${d.invoiceCount}</b> invoices · <b>${fmt(d.totalQty)}</b> pieces ·
   sales <b>৳${fmt(d.totalSales)}</b></p>
   <table><thead><tr><th>SL no</th><th>Book</th><th class="num">Pieces</th><th class="num">Amount</th></tr></thead>
   <tbody>${d.books.map(b=>`<tr><td>${esc(b.code)||'—'}</td><td>${esc(b.name)}</td>
   <td class="num">${fmt(b.qty)}</td><td class="num">৳${fmt(b.amount)}</td></tr>`).join('')}</tbody></table>`;}
 function printInvoice(inv){
- $('printArea').innerHTML=`<div class="p-head"><h1>QNA PUBLICATION</h1>
- <p>15 Dhakeshwari Road, Lalbag, Dhaka</p>
- <p>Cell: 01787852989 · Email: QNAPUBLICATIONS@GMAIL.COM · Web: WWW.HULKENSTEIN.COM/QNAPUBLICATION</p></div>
+ $('printArea').innerHTML=`<div class="p-head"><h1>${esc(HEADER.title)}</h1>
+ <p>${esc(HEADER.address)}</p>
+ <p>Cell: ${esc(HEADER.cell)} · Email: ${esc(HEADER.email)} · Web: ${esc(HEADER.web)}</p></div>
  <div class="p-meta"><span><b>Memo No:</b> ${inv.memoNo}</span><span><b>Date:</b> ${inv.date}</span></div>
  <div class="p-cust"><b>Name:</b> ${esc(inv.name)}${inv.cell?' &nbsp; <b>Cell:</b> '+esc(inv.cell):''}
  ${inv.address?'<br><b>Address:</b> '+esc(inv.address):''}</div>
@@ -331,23 +608,73 @@ function printInvoice(inv){
  <tr><td colspan="2"><b>Total</b></td><td class="num"><b>${fmt(inv.totalQty)}</b></td><td></td>
  <td class="num"><b>${fmt(inv.total)}</b></td></tr></tbody></table>
  <p class="p-words">In words: ${esc(inv.inWords)}</p>
- <div class="p-sign"><span>Customer signature</span><span>For QNA Publication</span></div>`;
+ <div class="p-sign"><span>Customer signature</span><span>${esc(HEADER.sign)}</span></div>`;
  window.print();}
-loadAll().then(resetForm).catch(e=>msg(e.message));
+function switchPortal(e){e.preventDefault();location.href='/login';}
+async function renderUsers(){const d=await api('/api/users');
+ $('userList').innerHTML=d.users.map(u=>`<div class="inv" onclick="editUser('${esc(u.username)}','${u.role}','${u.portals.join(',')}',${u.active})">
+ <div><b>${esc(u.username)}</b> · ${u.role}<small>${u.portals.join(', ')}${u.active?'':' · disabled'}</small></div>
+ <div class="amt"><small>tap to edit</small></div></div>`).join('');}
+function editUser(n,r,p,a){$('uName').value=n;$('uPass').value='';$('uRole').value=r;
+ $('uQna').checked=p.includes('qna');$('uHulk').checked=p.includes('hulkenstein');$('uActive').checked=a;}
+async function saveUser(){const portals=[];if($('uQna').checked)portals.push('qna');
+ if($('uHulk').checked)portals.push('hulkenstein');
+ try{await api('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({username:$('uName').value.trim(),password:$('uPass').value,
+  role:$('uRole').value,portals,active:$('uActive').checked})});
+  msg('User saved',true);renderUsers();}catch(e){msg(e.message);}}
+function fillSettings(){$('sTitle').value=HEADER.title;$('sAddr').value=HEADER.address;
+ $('sCell').value=HEADER.cell;$('sEmail').value=HEADER.email;$('sWeb').value=HEADER.web;$('sSign').value=HEADER.sign;}
+async function saveSettings(){try{const d=await api('/api/settings',{method:'POST',
+ headers:{'Content-Type':'application/json'},body:JSON.stringify({portal:PORTAL,title:$('sTitle').value,
+ address:$('sAddr').value,cell:$('sCell').value,email:$('sEmail').value,web:$('sWeb').value,sign:$('sSign').value})});
+ HEADER=d.portal;applyHeader();msg('Header saved',true);}catch(e){msg(e.message);}}
+function applyHeader(){$('hTitle').textContent=HEADER.name;
+ $('hAddr').textContent=HEADER.address+' · Cell '+HEADER.cell;
+ $('hContact').textContent=HEADER.email+' · '+HEADER.web;
+ $('who').textContent=ME.username+' ('+ME.role+')';}
+(async()=>{try{ME=await api('/api/me');PORTAL=ME.portal;HEADER=ME.header;
+ if(ME.role==='admin'){$('tabUsers').style.display='';$('tabSettings').style.display='';}
+ if(ME.role!=='admin')$('btnDel').remove();
+ applyHeader();await loadAll();resetForm();}catch(e){msg(e.message);}})();
 </script></body></html>"""
 
+
 LOGIN = """<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>QNA Publication — Login</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Invoice Portal — Login</title>
 <style>body{margin:0;background:#f7f4ee;color:#1f1b16;font:15px/1.5 -apple-system,"Segoe UI",Roboto,Arial,sans-serif}
-.box{max-width:340px;margin:18vh auto;padding:24px}h1{font-size:24px;margin:0 0 4px}
-p{color:#5e554a;margin:0 0 20px}input{width:100%;box-sizing:border-box;padding:14px;font-size:20px;
-letter-spacing:.3em;text-align:center;border:1px solid rgba(31,27,22,.2);border-radius:10px;background:#fdfbf7}
-button{width:100%;margin-top:12px;padding:14px;border:0;border-radius:10px;background:#1d5c3f;color:#fff;
-font:inherit;font-weight:600;min-height:52px}.err{color:#b3261e}</style></head>
-<body><div class="box"><h1>QNA Publication</h1><p>Enter the PIN to open invoices.</p>
-<form method="post" action="/login"><input name="pin" type="password" inputmode="numeric"
-autocomplete="current-password" autofocus placeholder="PIN">
-<button>Open</button></form>ERR</div></body></html>"""
+.box{max-width:380px;margin:10vh auto;padding:24px}h1{font-size:24px;margin:0 0 4px}
+p{color:#5e554a;margin:0 0 16px}.portal{display:block;width:100%;text-align:left;padding:16px;margin:0 0 10px;
+border:1px solid rgba(31,27,22,.16);border-radius:10px;background:#fdfbf7;font:inherit;cursor:pointer;min-height:56px}
+.portal b{font-size:17px}.portal small{display:block;color:#7b7266}
+.portal.on{border-color:#1d5c3f;outline:2px solid #1d5c3f}
+input{width:100%;box-sizing:border-box;padding:14px;margin:0 0 10px;border:1px solid rgba(31,27,22,.2);
+border-radius:10px;background:#fdfbf7;font:inherit;min-height:52px}
+button.go{width:100%;padding:14px;border:0;border-radius:10px;background:#1d5c3f;color:#fff;
+font:inherit;font-weight:600;min-height:52px}.err{color:#b3261e;min-height:22px}
+footer{color:#7b7266;font-size:12.5px;margin-top:28px}</style></head>
+<body><div class="box"><h1>Invoice portal</h1><p>Which portal do you want to log into?</p>
+<button class="portal" id="p-qna" onclick="pick('qna')"><b>QNA Publication</b><small>Book invoices and memo</small></button>
+<button class="portal" id="p-hulkenstein" onclick="pick('hulkenstein')"><b>Hulkenstein</b><small>Company invoices and memo</small></button>
+<form id="f" style="display:none;margin-top:18px">
+<input id="u" placeholder="Username" autocomplete="username">
+<input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+<button class="go">Log in</button></form>
+<p class="err" id="err"></p>
+<footer>Design system: unslop by @heydamir</footer></div>
+<script>
+let PORTAL=null;
+function pick(p){PORTAL=p;document.querySelectorAll('.portal').forEach(b=>b.classList.remove('on'));
+ document.getElementById('p-'+p).classList.add('on');
+ document.getElementById('f').style.display='';document.getElementById('u').focus();}
+document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();
+ const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({portal:PORTAL,username:document.getElementById('u').value.trim(),
+ password:document.getElementById('pw').value})});
+ if(r.ok)location.href='/';
+ else{const d=await r.json().catch(()=>({}));
+  document.getElementById('err').textContent=d.error||'Login failed';}});
+</script></body></html>"""
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -363,87 +690,146 @@ class H(BaseHTTPRequestHandler):
     def read_json(self):
         n = int(self.headers.get("Content-Length", 0))
         return json.loads(self.rfile.read(n) or b"{}")
+    def session_user(self):
+        s = read_session(self)
+        if not s: return None, None
+        u = STORE.get_user(s["u"])
+        if not u or not u["active"] or s["p"] not in u["portals"]: return None, None
+        return u, s["p"]
+    def require(self, admin=False, portal=None):
+        u, p = self.session_user()
+        if not u:
+            self.json(401, {"error": "login required"}); return None, None
+        if portal and portal not in u["portals"]:
+            self.json(403, {"error": "no access to this portal"}); return None, None
+        if admin and u["role"] != "admin":
+            self.json(403, {"error": "admin only"}); return None, None
+        return u, p
     def do_GET(self):
-        u = urlparse(self.path)
-        if u.path == "/healthz": return self.json(200, {"ok": True})
+        u = urlparse(self.path); q = parse_qs(u.query)
+        if u.path == "/healthz": return self.json(200, {"ok": True, "store": STORE.kind})
         if u.path == "/login":
-            return self.send_body(200, LOGIN.replace("ERR", ""), "text/html; charset=utf-8")
-        if not auth_ok(self):
+            return self.send_body(200, LOGIN, "text/html; charset=utf-8")
+        if u.path == "/logout":
+            return self.send_body(302, "", "text/html",
+                {"Location": "/login", "Set-Cookie": "portal=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"})
+        user, portal = self.session_user()
+        if not user:
             if u.path.startswith("/api/"): return self.json(401, {"error": "login required"})
             return self.send_body(302, "", "text/html", {"Location": "/login"})
         if u.path == "/":
             return self.send_body(200, PAGE, "text/html; charset=utf-8")
-        if u.path == "/api/invoices":
-            data = load()
-            books = {}
-            for inv in sorted(data["invoices"], key=lambda i: i["memoNo"]):
-                for it in inv["items"]:
-                    books[(it["code"], it["name"].lower())] = {"code": it["code"], "name": it["name"], "rate": it["rate"]}
-            return self.json(200, {"invoices": data["invoices"],
-                                   "books": sorted(books.values(), key=lambda b: (b["code"], b["name"]))})
-        if u.path == "/api/report":
-            q = parse_qs(u.query); frm = q.get("from", [""])[0]; to = q.get("to", [""])[0]
-            invs = [i for i in load()["invoices"]
-                    if (not frm or i["date"] >= frm) and (not to or i["date"] <= to)]
+        if u.path == "/api/me":
+            return self.json(200, {"username": user["username"], "role": user["role"],
+                                   "portal": portal, "portals": user["portals"],
+                                   "header": STORE.portals()[portal]})
+        if u.path == "/api/users":
+            if user["role"] != "admin": return self.json(403, {"error": "admin only"})
+            return self.json(200, {"users": STORE.list_users()})
+        if u.path in ("/api/invoices", "/api/report"):
+            portal = q.get("portal", [portal])[0]
+            if portal not in user["portals"]:
+                return self.json(403, {"error": "no access to this portal"})
+            invs = STORE.invoices(portal)
+            if u.path == "/api/invoices":
+                books = {}
+                for inv in sorted(invs, key=lambda i: i["memoNo"]):
+                    for it in inv["items"]:
+                        books[(it["code"], it["name"].lower())] = {
+                            "code": it["code"], "name": it["name"], "rate": it["rate"]}
+                return self.json(200, {"invoices": invs, "portal": portal,
+                    "books": sorted(books.values(), key=lambda b: (b["code"], b["name"]))})
+            frm = q.get("from", [""])[0]; to = q.get("to", [""])[0]
+            sel = [i for i in invs if (not frm or i["date"] >= frm) and (not to or i["date"] <= to)]
             agg = {}
-            for inv in invs:
+            for inv in sel:
                 for it in inv["items"]:
                     k = (it["code"], it["name"])
                     a = agg.setdefault(k, {"code": it["code"], "name": it["name"], "qty": 0, "amount": 0})
                     a["qty"] += it["qty"]; a["amount"] = round(a["amount"] + it["amount"], 2)
-            return self.json(200, {"invoiceCount": len(invs),
-                "totalQty": sum(i["totalQty"] for i in invs),
-                "totalSales": round(sum(i["total"] for i in invs), 2),
+            return self.json(200, {"invoiceCount": len(sel),
+                "totalQty": sum(i["totalQty"] for i in sel),
+                "totalSales": round(sum(i["total"] for i in sel), 2),
                 "books": sorted(agg.values(), key=lambda b: -b["qty"])})
         return self.json(404, {"error": "not found"})
     def do_POST(self):
         u = urlparse(self.path)
         if u.path == "/login":
-            n = int(self.headers.get("Content-Length", 0))
-            form = parse_qs(self.rfile.read(n).decode())
-            if PIN and hmac.compare_digest(form.get("pin", [""])[0], PIN):
-                cookie = hashlib.sha256(("qna:" + PIN).encode()).hexdigest()
-                return self.send_body(302, "", "text/html",
-                    {"Location": "/", "Set-Cookie": f"qna={cookie}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax"})
-            return self.send_body(401, LOGIN.replace("ERR", '<p class="err">Wrong PIN, try again.</p>'),
-                                  "text/html; charset=utf-8")
-        if not auth_ok(self): return self.json(401, {"error": "login required"})
+            try: body = self.read_json()
+            except Exception: body = {}
+            portal = str(body.get("portal", "")); username = str(body.get("username", "")).strip()
+            password = str(body.get("password", ""))
+            key = username + "|" + self.client_address[0]
+            if locked(key):
+                return self.json(429, {"error": "Too many wrong tries. Wait 10 minutes."})
+            user = STORE.get_user(username) if username else None
+            if (not user or not user["active"] or portal not in PORTALS
+                    or portal not in user["portals"] or not check_pw(password, user["pw"])):
+                note_fail(key)
+                return self.json(401, {"error": "Wrong username, password, or no access to this portal."})
+            clear_fail(key)
+            cookie = make_session(username, portal)
+            return self.json(200, {"ok": True, "portal": portal},
+                {"Set-Cookie": f"portal={cookie}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax"})
+        user, portal = self.session_user()
+        if not user: return self.json(401, {"error": "login required"})
+        body = self.read_json()
+        if u.path == "/api/users":
+            if user["role"] != "admin": return self.json(403, {"error": "admin only"})
+            username = str(body.get("username", "")).strip()
+            portals = [p for p in body.get("portals", []) if p in PORTALS]
+            if not username or not portals:
+                return self.json(400, {"error": "Username and at least one portal are required"})
+            existing = STORE.get_user(username)
+            if not existing and not body.get("password"):
+                return self.json(400, {"error": "New user needs a password"})
+            rec = {"username": username,
+                   "role": "admin" if body.get("role") == "admin" else "user",
+                   "portals": portals, "active": bool(body.get("active", True))}
+            if body.get("password"): rec["pw"] = hash_pw(str(body["password"]))
+            STORE.upsert_user(rec)
+            return self.json(200, {"ok": True})
+        if u.path == "/api/settings":
+            if user["role"] != "admin": return self.json(403, {"error": "admin only"})
+            pid = str(body.get("portal", ""))
+            if pid not in PORTALS: return self.json(400, {"error": "unknown portal"})
+            fields = {k: str(body.get(k, "")).strip()
+                      for k in ("title", "address", "cell", "email", "web", "sign")}
+            return self.json(200, {"portal": STORE.set_portal(pid, fields)})
         if u.path == "/api/invoices":
-            try: inv = clean_invoice(self.read_json())
+            pid = str(body.get("portal", portal))
+            if pid not in user["portals"]:
+                return self.json(403, {"error": "no access to this portal"})
+            try:
+                inv = clean_invoice(body, pid)
+                return self.json(201, {"invoice": STORE.add_invoice(inv)})
             except Exception as e: return self.json(400, {"error": str(e)})
-            def fn(data):
-                if any(i["memoNo"] == inv["memoNo"] for i in data["invoices"]):
-                    raise ValueError(f"Memo {inv['memoNo']} already exists")
-                data["invoices"].append(inv); return inv
-            try: return self.json(201, {"invoice": mutate(fn)})
-            except ValueError as e: return self.json(400, {"error": str(e)})
         return self.json(404, {"error": "not found"})
     def do_PUT(self):
-        if not auth_ok(self): return self.json(401, {"error": "login required"})
+        user, portal = self.session_user()
+        if not user: return self.json(401, {"error": "login required"})
         iid = urlparse(self.path).path.rsplit("/", 1)[-1]
-        try: inv = clean_invoice(self.read_json(), existing_id=iid)
-        except Exception as e: return self.json(400, {"error": str(e)})
-        def fn(data):
-            if any(i["memoNo"] == inv["memoNo"] and i["id"] != iid for i in data["invoices"]):
-                raise ValueError(f"Memo {inv['memoNo']} already exists")
-            for idx, old in enumerate(data["invoices"]):
-                if old["id"] == iid:
-                    data["invoices"][idx] = inv; return inv
-            raise KeyError("invoice not found")
-        try: return self.json(200, {"invoice": mutate(fn)})
+        body = self.read_json(); pid = str(body.get("portal", portal))
+        if pid not in user["portals"]:
+            return self.json(403, {"error": "no access to this portal"})
+        try:
+            inv = clean_invoice(body, pid, existing_id=iid)
+            return self.json(200, {"invoice": STORE.update_invoice(inv)})
         except KeyError as e: return self.json(404, {"error": str(e)})
-        except ValueError as e: return self.json(400, {"error": str(e)})
+        except Exception as e: return self.json(400, {"error": str(e)})
     def do_DELETE(self):
-        if not auth_ok(self): return self.json(401, {"error": "login required"})
+        user, portal = self.session_user()
+        if not user: return self.json(401, {"error": "login required"})
+        if user["role"] != "admin":
+            return self.json(403, {"error": "Only admin can delete invoices"})
         iid = urlparse(self.path).path.rsplit("/", 1)[-1]
-        def fn(data):
-            before = len(data["invoices"])
-            data["invoices"] = [i for i in data["invoices"] if i["id"] != iid]
-            if len(data["invoices"]) == before: raise KeyError("invoice not found")
-            return {"deleted": iid}
-        try: return self.json(200, mutate(fn))
+        pid = parse_qs(urlparse(self.path).query).get("portal", [portal])[0]
+        if pid not in user["portals"]:
+            return self.json(403, {"error": "no access to this portal"})
+        try: return self.json(200, STORE.delete_invoice(pid, iid))
         except KeyError as e: return self.json(404, {"error": str(e)})
 
 if __name__ == "__main__":
-    print(f"qna-invoice on :{PORT} store={'github:'+DATA_REPO if GH_TOKEN and DATA_REPO else 'local'} pin={'set' if PIN else 'off'}", flush=True)
+    STORE.init()
+    print(f"invoice-portal on :{PORT} store={STORE.kind}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
