@@ -561,6 +561,18 @@ background:var(--raised);color:var(--ink);font:inherit;font-weight:500;cursor:po
 .msg{padding:12px;border-radius:var(--r);margin:12px 0;display:none}
 .msg.err{display:block;background:rgba(248,113,113,.12);color:var(--danger)}
 .msg.ok{display:block;background:rgba(34,197,94,.12);color:#4ade80}
+.sugbox{position:fixed;z-index:999;background:var(--raised);border:1px solid var(--line);
+border-radius:14px;box-shadow:0 18px 44px rgba(0,0,0,.55);max-height:min(320px,46vh);
+overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:none;padding:6px}
+.sugbox.open{display:block}
+.sug{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;
+min-height:52px;padding:10px 12px;border:0;border-radius:10px;background:transparent;
+color:var(--ink);font:inherit;font-size:15.5px;text-align:left;cursor:pointer}
+.sug .t{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.35}
+.sug .t small{display:block;color:var(--muted);font-size:12.5px}
+.sug .p{flex:none;color:var(--ink2);font-variant-numeric:tabular-nums;font-weight:600}
+.sug:active,.sug.hot{background:var(--card)}
+.sugnone{padding:14px 12px;color:var(--muted);font-size:14.5px}
 footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid var(--line);padding-top:12px}
 #printArea{display:none}
 @media print{
@@ -661,7 +673,6 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <table><thead><tr id="itemsHead"><th style="width:17%">SL no</th><th>Particular</th>
 <th style="width:15%">Qty</th><th style="width:17%">Rate</th><th style="width:17%" class="num">Amount</th><th></th></tr></thead>
 <tbody id="items"></tbody></table>
-<datalist id="bookList"></datalist><datalist id="codeList"></datalist>
 <div class="row"><button class="btn ghost" id="addBtn" onclick="addRow()">+ Add book</button></div>
 <div class="totals">
 <p>Total quantity <b id="tQty">0</b></p>
@@ -741,18 +752,73 @@ async function api(path,opt){const r=await fetch(path,opt);
  if(r.status===401){location.href='/login';throw new Error('login');}
  const d=await r.json();if(!r.ok)throw new Error(d.error||'Something went wrong');return d;}
 async function loadAll(){const d=await api('/api/invoices?portal='+PORTAL);INVOICES=d.invoices;BOOKS=d.books;
- $('bookList').innerHTML=BOOKS.map(b=>`<option value="${esc(b.name)}">৳${b.rate}</option>`).join('');
- $('codeList').innerHTML=BOOKS.filter(b=>b.code).map(b=>`<option value="${esc(b.code)}">${esc(b.name)} — ৳${b.rate}</option>`).join('');}
+}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-function show(v){['overview','new','list','report','books','users','settings'].forEach(x=>{
+function show(v){closeSug();['overview','new','list','report','books','users','settings'].forEach(x=>{
  $('view'+x[0].toUpperCase()+x.slice(1)).style.display=x===v?'':'none';
  $('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===v);});
  const tb=$('tab'+v[0].toUpperCase()+v.slice(1));if(tb)tb.scrollIntoView({inline:'center',block:'nearest'});
  if(v==='overview')renderOverview();if(v==='list')renderList();if(v==='report')renderReport();if(v==='books')renderBooks();if(v==='users')renderUsers();if(v==='settings')fillSettings();}
+/* Custom touch-friendly suggestions (native datalist does not open reliably on phones) */
+let SUG=null;
+function sugBox(){let b=$('sugBox');if(!b){b=document.createElement('div');
+ b.id='sugBox';b.className='sugbox';b.setAttribute('role','listbox');document.body.appendChild(b);}return b;}
+function closeSug(){const b=$('sugBox');if(b)b.classList.remove('open');SUG=null;}
+function placeSug(){if(!SUG)return;const b=sugBox(),r=SUG.input.getBoundingClientRect();
+ const vw=document.documentElement.clientWidth;
+ const w=Math.min(Math.max(r.width,272),vw-16);
+ b.style.width=w+'px';
+ b.style.left=Math.max(8,Math.min(r.left,vw-w-8))+'px';
+ const below=window.innerHeight-r.bottom,above=r.top;
+ if(below<220&&above>below){b.style.top='';b.style.bottom=(window.innerHeight-r.top+6)+'px';}
+ else{b.style.bottom='';b.style.top=(r.bottom+6)+'px';}}
+function sugMatches(q,kind){q=q.trim().toLowerCase();
+ const pool=kind==='code'?BOOKS.filter(b=>b.code):BOOKS;
+ if(!q)return pool.slice(0,40);
+ const words=q.split(/\s+/);
+ return pool.filter(b=>{const hay=((b.code||'')+' '+b.name).toLowerCase();
+  return words.every(w=>hay.includes(w));}).slice(0,40);}
+function openSug(input,kind,tr){const b=sugBox();
+ const list=sugMatches(input.value,kind);
+ SUG={input,kind,tr,list,hot:-1};
+ b.innerHTML=list.length?list.map((x,i)=>
+  '<button type="button" class="sug" role="option" data-i="'+i+'"><span class="t">'+
+  esc(kind==='code'?x.code:x.name)+
+  (kind==='code'?'<small>'+esc(x.name)+'</small>':(x.code?'<small>SL '+esc(x.code)+'</small>':''))+
+  '</span><span class="p">৳'+fmt(x.rate)+'</span></button>').join('')
+  :'<div class="sugnone">No match in the list</div>';
+ b.classList.add('open');placeSug();
+ b.querySelectorAll('.sug').forEach(btn=>{
+  btn.addEventListener('pointerdown',e=>{e.preventDefault();pickSug(list[+btn.dataset.i]);});});}
+function pickSug(x){if(!SUG||!x)return;const tr=SUG.tr;
+ tr.querySelector('.c-name').value=x.name;
+ tr.querySelector('.c-rate').value=x.rate;
+ const c=tr.querySelector('.c-code');if(c&&x.code)c.value=x.code;
+ closeSug();calc();
+ const q=tr.querySelector('.c-qty');if(q)q.focus();}
+function attachSug(input,kind,tr){if(!input)return;
+ input.setAttribute('aria-autocomplete','list');
+ input.addEventListener('focus',()=>{
+  if(window.innerWidth<=700)setTimeout(()=>input.scrollIntoView({block:'center',behavior:'smooth'}),60);
+  openSug(input,kind,tr);});
+ input.addEventListener('input',()=>openSug(input,kind,tr));
+ input.addEventListener('keydown',e=>{if(!SUG||SUG.input!==input)return;
+  const btns=[...sugBox().querySelectorAll('.sug')];
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();
+   SUG.hot=e.key==='ArrowDown'?Math.min(SUG.hot+1,btns.length-1):Math.max(SUG.hot-1,0);
+   btns.forEach((x,i)=>x.classList.toggle('hot',i===SUG.hot));
+   if(btns[SUG.hot])btns[SUG.hot].scrollIntoView({block:'nearest'});}
+  else if(e.key==='Enter'&&SUG.hot>=0){e.preventDefault();pickSug(SUG.list[SUG.hot]);}
+  else if(e.key==='Escape')closeSug();});}
+document.addEventListener('pointerdown',e=>{const b=$('sugBox');
+ if(b&&b.classList.contains('open')&&!b.contains(e.target)&&(!SUG||e.target!==SUG.input))closeSug();});
+window.addEventListener('resize',placeSug);
+window.addEventListener('scroll',placeSug,true);
+if(window.visualViewport)visualViewport.addEventListener('resize',placeSug);
 function addRow(it={}){const tr=document.createElement('tr');
  const hulk=PORTAL==='hulkenstein';
- tr.innerHTML=(hulk?'':`<td class="c1"><input class="c-code" list="codeList" placeholder="SL" aria-label="SL no" value="${esc(it.code||'')}" autocomplete="off"></td>`)+
- `<td class="c2"><input class="c-name" list="bookList" placeholder="${hulk?'Item description':'Book name'}" aria-label="${hulk?'Item description':'Book name'}" value="${esc(it.name||'')}" autocomplete="off"></td>
+ tr.innerHTML=(hulk?'':`<td class="c1"><input class="c-code" placeholder="SL" aria-label="SL no" value="${esc(it.code||'')}" autocomplete="off"></td>`)+
+ `<td class="c2"><input class="c-name" placeholder="${hulk?'Item description':'Book name'}" aria-label="${hulk?'Item description':'Book name'}" value="${esc(it.name||'')}" autocomplete="off"></td>
  <td class="c3"><input class="c-qty num" type="number" inputmode="decimal" placeholder="Qty" aria-label="Quantity" value="${it.qty??''}"></td>
  <td class="c4"><input class="c-rate num" type="number" inputmode="decimal" step="any" placeholder="Rate" aria-label="Rate" value="${it.rate??''}"></td>
  <td class="amt num c5">0</td><td class="c6"><button class="del" title="Remove line" aria-label="Remove line">×</button></td>`;
@@ -766,6 +832,8 @@ function addRow(it={}){const tr=document.createElement('tr');
    if(b){tr.querySelector('.c-rate').value=b.rate;
      if(codeEl&&b.code)codeEl.value=b.code;calc();}});
  tr.querySelectorAll('input').forEach(i=>i.addEventListener('input',calc));
+ attachSug(tr.querySelector('.c-name'),'name',tr);
+ attachSug(codeEl,'code',tr);
  $('items').appendChild(tr);calc();}
 function readItems(){return [...$('items').rows].map(tr=>({
  code:(tr.querySelector('.c-code')?.value||'').trim(),name:tr.querySelector('.c-name').value.trim(),
