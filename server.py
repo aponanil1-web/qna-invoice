@@ -563,11 +563,12 @@ background:var(--raised);color:var(--ink);font:inherit;font-weight:500;cursor:po
 .msg.ok{display:block;background:rgba(34,197,94,.12);color:#4ade80}
 .sugbox{position:fixed;z-index:999;background:var(--raised);border:1px solid var(--line);
 border-radius:14px;box-shadow:0 18px 44px rgba(0,0,0,.55);max-height:min(320px,46vh);
-overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:none;padding:6px}
+overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:none;padding:6px;
+touch-action:pan-y}
 .sugbox.open{display:block}
 .sug{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;
 min-height:52px;padding:10px 12px;border:0;border-radius:10px;background:transparent;
-color:var(--ink);font:inherit;font-size:15.5px;text-align:left;cursor:pointer}
+color:var(--ink);font:inherit;font-size:15.5px;text-align:left;cursor:pointer;touch-action:pan-y}
 .sug .t{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.35}
 .sug .t small{display:block;color:var(--muted);font-size:12.5px}
 .sug .p{flex:none;color:var(--ink2);font-variant-numeric:tabular-nums;font-weight:600}
@@ -789,7 +790,17 @@ function openSug(input,kind,tr){const b=sugBox();
   :'<div class="sugnone">No match in the list</div>';
  b.classList.add('open');placeSug();
  b.querySelectorAll('.sug').forEach(btn=>{
-  btn.addEventListener('pointerdown',e=>{e.preventDefault();pickSug(list[+btn.dataset.i]);});});}
+  /* Tap selects, scroll does not: record start, pick only on a short
+     pointerup near the start point. A drag scrolls the list natively
+     (touch-action:pan-y) and the browser fires pointercancel. */
+  let start=null;
+  btn.addEventListener('pointerdown',e=>{e.preventDefault();
+   start={x:e.clientX,y:e.clientY,t:Date.now(),id:e.pointerId};});
+  btn.addEventListener('pointerup',e=>{if(!start||e.pointerId!==start.id)return;
+   const moved=Math.hypot(e.clientX-start.x,e.clientY-start.y);
+   const dt=Date.now()-start.t;start=null;
+   if(moved<12&&dt<1000)pickSug(list[+btn.dataset.i]);});
+  btn.addEventListener('pointercancel',()=>{start=null;});});}
 function pickSug(x){if(!SUG||!x)return;const tr=SUG.tr;
  tr.querySelector('.c-name').value=x.name;
  tr.querySelector('.c-rate').value=x.rate;
