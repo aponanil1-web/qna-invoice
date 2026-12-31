@@ -222,6 +222,13 @@ class JsonStore:
                     data["users"][i] = {**u, **user}; return True
             data["users"].append(user); return True
         return self._mutate(fn)
+    def delete_user(self, username):
+        def fn(data):
+            before = len(data["users"])
+            data["users"] = [u for u in data["users"] if u["username"] != username]
+            if len(data["users"]) == before: raise KeyError("user not found")
+            return {"deleted": username}
+        return self._mutate(fn)
     def invoices(self, portal):
         return [i for i in migrate_json(json_load())["invoices"] if i["portal"] == portal]
     def add_invoice(self, inv):
@@ -383,6 +390,11 @@ class PgStore:
                                WHERE username=%s""",
                             (user["role"], user["portals"], user["active"], user["username"]))
         return True
+    def delete_user(self, username):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("DELETE FROM app_users WHERE username=%s", (username,))
+            if cur.rowcount == 0: raise KeyError("user not found")
+        return {"deleted": username}
     def invoices(self, portal):
         with self.conn() as c, c.cursor() as cur:
             cur.execute("""SELECT id,memo_no,date,name,cell,address,total_qty,total
@@ -690,8 +702,11 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <button class="btn ghost" onclick="clearBook()">Clear</button></div>
 </section>
 <section id="viewUsers" style="display:none">
+<div class="row" style="margin:18px 0"><button class="btn green" onclick="newUser()">+ Create account</button></div>
 <div id="userList"></div>
-<label style="margin-top:24px">Username</label><input id="uName" autocomplete="off">
+<div id="userForm" style="display:none">
+<h2 id="userFormTitle" style="font-size:20px;margin:28px 0 4px">Create account</h2>
+<label>Username</label><input id="uName" autocomplete="off">
 <label>Password (leave blank to keep current)</label><input id="uPass" type="password" autocomplete="new-password">
 <label>Role</label><select id="uRole" style="width:100%;padding:12px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);font:inherit;min-height:48px">
 <option value="user">User</option><option value="admin">Admin</option></select>
@@ -700,7 +715,10 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <label style="margin:0;display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" id="uQna" style="width:20px;height:20px;min-height:auto"> QNA Publication</label>
 <label style="margin:0;display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" id="uHulk" style="width:20px;height:20px;min-height:auto"> Hulkenstein</label></div>
 <label style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" id="uActive" checked style="width:20px;height:20px;min-height:auto"> Active</label>
-<div class="row"><button class="btn green" onclick="saveUser()">Save user</button></div>
+<div class="row"><button class="btn green" id="btnSaveUser" onclick="saveUser()">Create account</button>
+<button class="btn ghost" id="btnDelUser" style="display:none;color:var(--danger)" onclick="delUser()">Delete account</button>
+<button class="btn ghost" onclick="hideUserForm()">Cancel</button></div>
+</div>
 </section>
 <section id="viewSettings" style="display:none">
 <p style="color:var(--ink2)">Memo header for this portal.</p>
@@ -906,14 +924,25 @@ async function renderUsers(){const d=await api('/api/users');USERS=d.users;
  $('userList').innerHTML=d.users.map((u,ix)=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="editUser(${ix})">
  <div><b>${esc(u.username)}</b> · ${u.role}<small>${u.portals.join(', ')}${u.active?'':' · disabled'}</small></div>
  <div class="amt"><small>tap to edit</small></div></div>`).join('');}
-function editUser(ix){const u=USERS[ix];if(!u)return;$('uName').value=u.username;$('uPass').value='';$('uRole').value=u.role;
+function newUser(){$('userForm').style.display='';$('userFormTitle').textContent='Create account';
+ $('btnSaveUser').textContent='Create account';$('btnDelUser').style.display='none';
+ $('uName').value=$('uPass').value='';$('uName').disabled=false;$('uRole').value='user';
+ $('uQna').checked=true;$('uHulk').checked=false;$('uActive').checked=true;$('uName').focus();}
+function hideUserForm(){$('userForm').style.display='none';}
+async function delUser(){const name=$('uName').value.trim();if(!name)return;
+ if(!confirm('Delete account '+name+'? This cannot be undone.'))return;
+ try{await api('/api/users/'+encodeURIComponent(name),{method:'DELETE'});
+ msg('Account deleted',true);hideUserForm();renderUsers();}catch(e){msg(e.message);}}
+function editUser(ix){const u=USERS[ix];if(!u)return;$('userForm').style.display='';
+ $('userFormTitle').textContent='Edit account';$('btnSaveUser').textContent='Save changes';
+ $('btnDelUser').style.display='';$('uName').value=u.username;$('uName').disabled=true;$('uPass').value='';$('uRole').value=u.role;
  $('uQna').checked=u.portals.includes('qna');$('uHulk').checked=u.portals.includes('hulkenstein');$('uActive').checked=u.active;}
 async function saveUser(){const portals=[];if($('uQna').checked)portals.push('qna');
  if($('uHulk').checked)portals.push('hulkenstein');
  try{await api('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({username:$('uName').value.trim(),password:$('uPass').value,
   role:$('uRole').value,portals,active:$('uActive').checked})});
-  msg('User saved',true);renderUsers();}catch(e){msg(e.message);}}
+  msg('Account saved',true);hideUserForm();renderUsers();}catch(e){msg(e.message);}}
 function fillSettings(){$('sTitle').value=HEADER.title;$('sAddr').value=HEADER.address;
  $('sCell').value=HEADER.cell;$('sEmail').value=HEADER.email;$('sWeb').value=HEADER.web;$('sSign').value=HEADER.sign;}
 async function saveSettings(){try{const d=await api('/api/settings',{method:'POST',
@@ -1174,6 +1203,13 @@ class H(BaseHTTPRequestHandler):
         if user["role"] != "admin":
             return self.json(403, {"error": "Only admin can delete invoices"})
         iid = urlparse(self.path).path.rsplit("/", 1)[-1]
+        if urlparse(self.path).path.startswith("/api/users/"):
+            from urllib.parse import unquote
+            name = unquote(iid)
+            if name == user["username"]:
+                return self.json(400, {"error": "You cannot delete your own account"})
+            try: return self.json(200, STORE.delete_user(name))
+            except KeyError as e: return self.json(404, {"error": str(e)})
         if urlparse(self.path).path.startswith("/api/catalog/"):
             try: return self.json(200, STORE.delete_catalog(iid))
             except KeyError as e: return self.json(404, {"error": str(e)})
