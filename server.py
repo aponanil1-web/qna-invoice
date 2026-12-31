@@ -43,6 +43,27 @@ SEED = [
  {"memoNo":4831,"date":"2026-12-28","name":"Nupur Book Center","cell":"","address":"","items":[
   {"code":"","name":"Bangla 2nd Paper","qty":100,"rate":221}]}]
 
+def load_catalog_seed():
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "catalog_seed.json"), encoding="utf-8") as f:
+            rows = json.load(f)
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        title = str(r.get("title", "")).strip()
+        if not title: continue
+        cover = float(r.get("coverPrice") or r.get("sellingPrice") or 0)
+        out.append({"id": "rk-" + hashlib.sha1(title.encode()).hexdigest()[:12],
+                    "code": "", "title": title, "author": str(r.get("author", "")),
+                    "rate": cover, "coverPrice": cover,
+                    "sellingPrice": float(r.get("sellingPrice") or cover),
+                    "source": "Rokomari"})
+    return out
+CATALOG_SEED = load_catalog_seed()
+def norm_title(t): return " ".join(str(t).lower().split())
+
 # ---------- helpers ----------
 ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 TENS = ["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"]
@@ -152,6 +173,7 @@ def json_save(data):
 def migrate_json(data):
     data.setdefault("portals", json.loads(json.dumps(PORTALS)))
     data.setdefault("users", [])
+    data.setdefault("catalog", [])
     for inv in data.get("invoices", []): inv.setdefault("portal", "qna")
     return data
 class JsonStore:
@@ -160,6 +182,10 @@ class JsonStore:
         with LOCK:
             data = migrate_json(json_load(force=True))
             changed = self._bootstrap(data)
+            have = {norm_title(c.get("title", "")) for c in data["catalog"]}
+            for entry in CATALOG_SEED:
+                if norm_title(entry["title"]) not in have:
+                    data["catalog"].append(dict(entry)); changed = True
             if changed: json_save(data)
     def _bootstrap(self, data):
         if data["users"]: return False
@@ -222,6 +248,26 @@ class JsonStore:
             if len(data["invoices"]) == before: raise KeyError("invoice not found")
             return {"deleted": iid}
         return self._mutate(fn)
+    def catalog(self):
+        return sorted(migrate_json(json_load())["catalog"],
+                      key=lambda c: c.get("title", ""))
+    def upsert_catalog(self, entry):
+        def fn(data):
+            for i, c in enumerate(data["catalog"]):
+                if c.get("id") == entry["id"]:
+                    data["catalog"][i] = {**c, **entry}; return data["catalog"][i]
+            if any(norm_title(c.get("title", "")) == norm_title(entry["title"])
+                   for c in data["catalog"]):
+                raise ValueError("A book with this exact name already exists")
+            data["catalog"].append(entry); return entry
+        return self._mutate(fn)
+    def delete_catalog(self, cid):
+        def fn(data):
+            before = len(data["catalog"])
+            data["catalog"] = [c for c in data["catalog"] if c.get("id") != cid]
+            if len(data["catalog"]) == before: raise KeyError("book not found")
+            return {"deleted": cid}
+        return self._mutate(fn)
 
 # ---------- Postgres store ----------
 class PgStore:
@@ -248,6 +294,17 @@ class PgStore:
               id SERIAL PRIMARY KEY, invoice_id TEXT NOT NULL
                 REFERENCES portal_invoices(id) ON DELETE CASCADE,
               code TEXT, name TEXT, qty NUMERIC, rate NUMERIC, amount NUMERIC)""")
+            cur.execute("""CREATE TABLE IF NOT EXISTS book_catalog(
+              id TEXT PRIMARY KEY, code TEXT DEFAULT '', title TEXT UNIQUE NOT NULL,
+              author TEXT DEFAULT '', rate NUMERIC NOT NULL DEFAULT 0,
+              cover_price NUMERIC, selling_price NUMERIC, source TEXT DEFAULT '')""")
+            for entry in CATALOG_SEED:
+                cur.execute("""INSERT INTO book_catalog
+                  (id,code,title,author,rate,cover_price,selling_price,source)
+                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (title) DO NOTHING""",
+                  (entry["id"], entry["code"], entry["title"], entry["author"],
+                   entry["rate"], entry["coverPrice"], entry["sellingPrice"],
+                   entry["source"]))
             for p in PORTALS.values():
                 cur.execute("""INSERT INTO portals VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
                   ON CONFLICT (id) DO NOTHING""",
@@ -368,6 +425,35 @@ class PgStore:
             cur.execute("DELETE FROM portal_invoices WHERE id=%s AND portal_id=%s", (iid, portal))
             if cur.rowcount == 0: raise KeyError("invoice not found")
         return {"deleted": iid}
+    def catalog(self):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("""SELECT id,code,title,author,rate,cover_price,selling_price,source
+                           FROM book_catalog ORDER BY title""")
+            return [{"id": r[0], "code": r[1] or "", "title": r[2], "author": r[3] or "",
+                     "rate": float(r[4]), "coverPrice": float(r[5] or r[4]),
+                     "sellingPrice": float(r[6] or r[4]), "source": r[7] or ""}
+                    for r in cur.fetchall()]
+    def upsert_catalog(self, entry):
+        try:
+            with self.conn() as c, c.cursor() as cur:
+                cur.execute("""INSERT INTO book_catalog
+                  (id,code,title,author,rate,cover_price,selling_price,source)
+                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                  ON CONFLICT (id) DO UPDATE SET code=EXCLUDED.code,
+                    title=EXCLUDED.title, author=EXCLUDED.author, rate=EXCLUDED.rate,
+                    cover_price=EXCLUDED.cover_price,
+                    selling_price=EXCLUDED.selling_price, source=EXCLUDED.source""",
+                  (entry["id"], entry["code"], entry["title"], entry["author"],
+                   entry["rate"], entry["coverPrice"], entry["sellingPrice"],
+                   entry["source"]))
+        except self.psycopg.errors.UniqueViolation:
+            raise ValueError("A book with this exact name already exists")
+        return entry
+    def delete_catalog(self, cid):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("DELETE FROM book_catalog WHERE id=%s", (cid,))
+            if cur.rowcount == 0: raise KeyError("book not found")
+        return {"deleted": cid}
 
 STORE = PgStore(DATABASE_URL) if DATABASE_URL else JsonStore()
 
@@ -532,6 +618,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <button id="tabNew" onclick="show('new')">New invoice</button>
 <button id="tabList" onclick="show('list')">Invoices</button>
 <button id="tabReport" onclick="show('report')">Book report</button>
+<button id="tabBooks" onclick="show('books')" style="display:none">Books</button>
 <button id="tabUsers" onclick="show('users')" style="display:none">Users</button>
 <button id="tabSettings" onclick="show('settings')" style="display:none">Settings</button>
 </nav></aside>
@@ -562,7 +649,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <table><thead><tr id="itemsHead"><th style="width:17%">SL no</th><th>Particular</th>
 <th style="width:15%">Qty</th><th style="width:17%">Rate</th><th style="width:17%" class="num">Amount</th><th></th></tr></thead>
 <tbody id="items"></tbody></table>
-<datalist id="bookList"></datalist>
+<datalist id="bookList"></datalist><datalist id="codeList"></datalist>
 <div class="row"><button class="btn ghost" id="addBtn" onclick="addRow()">+ Add book</button></div>
 <div class="totals">
 <p>Total quantity <b id="tQty">0</b></p>
@@ -590,6 +677,18 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <div id="reportBox" style="margin-top:16px"></div>
 </section>
 
+<section id="viewBooks" style="display:none">
+<label>Search books</label><input id="bookSearch" oninput="renderBooks()" autocomplete="off">
+<p class="sub" id="bookCount" style="margin:12px 0"></p>
+<div id="bookListBox"></div>
+<label style="margin-top:24px">Book name (exact)</label><input id="bTitle" autocomplete="off">
+<label>Author</label><input id="bAuthor" autocomplete="off">
+<div class="grid"><div><label>SL code (optional)</label><input id="bCode" autocomplete="off"></div>
+<div><label>Rate (cover price)</label><input id="bRate" type="number" inputmode="decimal" step="any"></div></div>
+<div class="row"><button class="btn green" onclick="saveBook()">Save book</button>
+<button class="btn ghost" id="btnDelBook" style="display:none;color:var(--danger)" onclick="delBook()">Delete book</button>
+<button class="btn ghost" onclick="clearBook()">Clear</button></div>
+</section>
 <section id="viewUsers" style="display:none">
 <div id="userList"></div>
 <label style="margin-top:24px">Username</label><input id="uName" autocomplete="off">
@@ -624,19 +723,18 @@ async function api(path,opt){const r=await fetch(path,opt);
  if(r.status===401){location.href='/login';throw new Error('login');}
  const d=await r.json();if(!r.ok)throw new Error(d.error||'Something went wrong');return d;}
 async function loadAll(){const d=await api('/api/invoices?portal='+PORTAL);INVOICES=d.invoices;BOOKS=d.books;
- $('bookList').innerHTML=PORTAL==='hulkenstein'
-  ?BOOKS.map(b=>`<option value="${esc(b.name)}">৳${b.rate}</option>`).join('')
-  :BOOKS.map(b=>`<option value="${esc(b.code)}">${esc(b.name)} — ৳${b.rate}</option>`).join('');}
+ $('bookList').innerHTML=BOOKS.map(b=>`<option value="${esc(b.name)}">৳${b.rate}</option>`).join('');
+ $('codeList').innerHTML=BOOKS.filter(b=>b.code).map(b=>`<option value="${esc(b.code)}">${esc(b.name)} — ৳${b.rate}</option>`).join('');}
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-function show(v){['overview','new','list','report','users','settings'].forEach(x=>{
+function show(v){['overview','new','list','report','books','users','settings'].forEach(x=>{
  $('view'+x[0].toUpperCase()+x.slice(1)).style.display=x===v?'':'none';
  $('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===v);});
  const tb=$('tab'+v[0].toUpperCase()+v.slice(1));if(tb)tb.scrollIntoView({inline:'center',block:'nearest'});
- if(v==='overview')renderOverview();if(v==='list')renderList();if(v==='report')renderReport();if(v==='users')renderUsers();if(v==='settings')fillSettings();}
+ if(v==='overview')renderOverview();if(v==='list')renderList();if(v==='report')renderReport();if(v==='books')renderBooks();if(v==='users')renderUsers();if(v==='settings')fillSettings();}
 function addRow(it={}){const tr=document.createElement('tr');
  const hulk=PORTAL==='hulkenstein';
- tr.innerHTML=(hulk?'':`<td class="c1"><input class="c-code" list="bookList" placeholder="SL" aria-label="SL no" value="${esc(it.code||'')}" autocomplete="off"></td>`)+
- `<td class="c2"><input class="c-name"${hulk?' list="bookList"':''} placeholder="${hulk?'Item description':'Book name'}" aria-label="${hulk?'Item description':'Book name'}" value="${esc(it.name||'')}" autocomplete="off"></td>
+ tr.innerHTML=(hulk?'':`<td class="c1"><input class="c-code" list="codeList" placeholder="SL" aria-label="SL no" value="${esc(it.code||'')}" autocomplete="off"></td>`)+
+ `<td class="c2"><input class="c-name" list="bookList" placeholder="${hulk?'Item description':'Book name'}" aria-label="${hulk?'Item description':'Book name'}" value="${esc(it.name||'')}" autocomplete="off"></td>
  <td class="c3"><input class="c-qty num" type="number" inputmode="decimal" placeholder="Qty" aria-label="Quantity" value="${it.qty??''}"></td>
  <td class="c4"><input class="c-rate num" type="number" inputmode="decimal" step="any" placeholder="Rate" aria-label="Rate" value="${it.rate??''}"></td>
  <td class="amt num c5">0</td><td class="c6"><button class="del" title="Remove line" aria-label="Remove line">×</button></td>`;
@@ -645,9 +743,10 @@ function addRow(it={}){const tr=document.createElement('tr');
  if(codeEl)codeEl.addEventListener('change',e=>{
    const b=BOOKS.find(x=>x.code===e.target.value.trim());
    if(b){tr.querySelector('.c-name').value=b.name;tr.querySelector('.c-rate').value=b.rate;calc();}});
- if(hulk)tr.querySelector('.c-name').addEventListener('change',e=>{
+ tr.querySelector('.c-name').addEventListener('change',e=>{
    const b=BOOKS.find(x=>x.name.toLowerCase()===e.target.value.trim().toLowerCase());
-   if(b&&!tr.querySelector('.c-rate').value){tr.querySelector('.c-rate').value=b.rate;calc();}});
+   if(b){tr.querySelector('.c-rate').value=b.rate;
+     if(codeEl&&b.code)codeEl.value=b.code;calc();}});
  tr.querySelectorAll('input').forEach(i=>i.addEventListener('input',calc));
  $('items').appendChild(tr);calc();}
 function readItems(){return [...$('items').rows].map(tr=>({
@@ -777,6 +876,31 @@ function printInvoice(inv){
  <div class="p-sign"><span>Customer signature</span><span>${esc(HEADER.sign)}</span></div>`;
  window.print();}
 function switchTo(p){if(p&&p!==PORTAL)location.href='/login?portal='+p;}
+let CATALOG=[],EDIT_BOOK=null;
+async function renderBooks(){const d=await api('/api/catalog');CATALOG=d.catalog;
+ const q=($('bookSearch').value||'').toLowerCase();
+ const rows=CATALOG.filter(b=>!q||b.title.toLowerCase().includes(q)||(b.author||'').toLowerCase().includes(q));
+ $('bookCount').textContent=CATALOG.length+' books in catalog · rate = cover price, edit per invoice if needed';
+ $('bookListBox').innerHTML=rows.length?rows.map(b=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="editBook('${b.id}')">
+ <div><b>${esc(b.title)}</b><small>${esc(b.author||'')}${b.code?' · SL '+esc(b.code):''}</small></div>
+ <div class="amt">৳${fmt(b.rate)}<small>tap to edit</small></div></div>`).join('')
+ :'<p style="color:var(--muted)">No books found.</p>';}
+function editBook(id){const b=CATALOG.find(x=>x.id===id);if(!b)return;EDIT_BOOK=b;
+ $('bTitle').value=b.title;$('bAuthor').value=b.author||'';$('bCode').value=b.code||'';
+ $('bRate').value=b.rate;$('btnDelBook').style.display='';window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'});}
+function clearBook(){EDIT_BOOK=null;$('bTitle').value=$('bAuthor').value=$('bCode').value=$('bRate').value='';
+ $('btnDelBook').style.display='none';}
+async function saveBook(){try{await api('/api/catalog',{method:'POST',headers:{'Content-Type':'application/json'},
+ body:JSON.stringify({id:EDIT_BOOK?EDIT_BOOK.id:'',title:$('bTitle').value,author:$('bAuthor').value,
+ code:$('bCode').value,rate:$('bRate').value,
+ coverPrice:EDIT_BOOK?EDIT_BOOK.coverPrice:$('bRate').value,
+ sellingPrice:EDIT_BOOK?EDIT_BOOK.sellingPrice:$('bRate').value,
+ source:EDIT_BOOK?EDIT_BOOK.source:'manual'})});
+ msg('Book saved',true);clearBook();await loadAll();renderBooks();}catch(e){msg(e.message);}}
+async function delBook(){if(!EDIT_BOOK)return;
+ if(!confirm('Delete this book from catalog?'))return;
+ try{await api('/api/catalog/'+EDIT_BOOK.id,{method:'DELETE'});
+ msg('Book deleted',true);clearBook();await loadAll();renderBooks();}catch(e){msg(e.message);}}
 let USERS=[];
 async function renderUsers(){const d=await api('/api/users');USERS=d.users;
  $('userList').innerHTML=d.users.map((u,ix)=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="editUser(${ix})">
@@ -817,7 +941,8 @@ function applyHeader(){document.body.dataset.portal=PORTAL;
   $('itemsHead').innerHTML='<th>Description</th><th style="width:15%">Qty</th><th style="width:17%">Rate</th><th style="width:17%" class="num">Amount</th><th></th>';
  }}
 (async()=>{try{ME=await api('/api/me');PORTAL=ME.portal;HEADER=ME.header;
- if(ME.role==='admin'){$('tabUsers').style.display='';$('tabSettings').style.display='';}
+ if(ME.role==='admin'){$('tabUsers').style.display='';$('tabSettings').style.display='';
+  if(PORTAL==='qna')$('tabBooks').style.display='';}
  if(ME.role!=='admin')$('btnDel').remove();
  applyHeader();await loadAll();resetForm();renderOverview();}catch(e){msg(e.message);}})();
 </script></body></html>"""
@@ -926,6 +1051,10 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/users":
             if user["role"] != "admin": return self.json(403, {"error": "admin only"})
             return self.json(200, {"users": STORE.list_users()})
+        if u.path == "/api/catalog":
+            if "qna" not in user["portals"]:
+                return self.json(403, {"error": "no access to this portal"})
+            return self.json(200, {"catalog": STORE.catalog()})
         if u.path in ("/api/invoices", "/api/report"):
             portal = q.get("portal", [portal])[0]
             if portal not in user["portals"]:
@@ -933,10 +1062,18 @@ class H(BaseHTTPRequestHandler):
             invs = STORE.invoices(portal)
             if u.path == "/api/invoices":
                 books = {}
+                if portal == "qna":
+                    for c in STORE.catalog():
+                        books[norm_title(c["title"])] = {
+                            "code": c.get("code", ""), "name": c["title"],
+                            "rate": c["rate"], "author": c.get("author", ""),
+                            "catalogId": c.get("id", "")}
                 for inv in sorted(invs, key=lambda i: i["memoNo"]):
                     for it in inv["items"]:
-                        books[(it["code"], it["name"].lower())] = {
-                            "code": it["code"], "name": it["name"], "rate": it["rate"]}
+                        if norm_title(it["name"]) not in books:
+                            books[norm_title(it["name"])] = {
+                                "code": it["code"], "name": it["name"],
+                                "rate": it["rate"]}
                 return self.json(200, {"invoices": invs, "portal": portal,
                     "books": sorted(books.values(), key=lambda b: (b["code"], b["name"]))})
             frm = q.get("from", [""])[0]; to = q.get("to", [""])[0]
@@ -996,6 +1133,20 @@ class H(BaseHTTPRequestHandler):
             fields = {k: str(body.get(k, "")).strip()
                       for k in ("title", "address", "cell", "email", "web", "sign")}
             return self.json(200, {"portal": STORE.set_portal(pid, fields)})
+        if u.path == "/api/catalog":
+            if user["role"] != "admin": return self.json(403, {"error": "admin only"})
+            title = str(body.get("title", "")).strip()
+            if not title: return self.json(400, {"error": "Book name is required"})
+            try: rate = float(body.get("rate") or 0)
+            except Exception: return self.json(400, {"error": "Rate must be a number"})
+            entry = {"id": str(body.get("id") or uuid.uuid4().hex[:12]),
+                     "code": str(body.get("code", "")).strip(), "title": title,
+                     "author": str(body.get("author", "")).strip(), "rate": rate,
+                     "coverPrice": float(body.get("coverPrice") or rate),
+                     "sellingPrice": float(body.get("sellingPrice") or rate),
+                     "source": str(body.get("source", "manual"))}
+            try: return self.json(200, {"book": STORE.upsert_catalog(entry)})
+            except ValueError as e: return self.json(400, {"error": str(e)})
         if u.path == "/api/invoices":
             pid = str(body.get("portal", portal))
             if pid not in user["portals"]:
@@ -1023,6 +1174,9 @@ class H(BaseHTTPRequestHandler):
         if user["role"] != "admin":
             return self.json(403, {"error": "Only admin can delete invoices"})
         iid = urlparse(self.path).path.rsplit("/", 1)[-1]
+        if urlparse(self.path).path.startswith("/api/catalog/"):
+            try: return self.json(200, STORE.delete_catalog(iid))
+            except KeyError as e: return self.json(404, {"error": str(e)})
         pid = parse_qs(urlparse(self.path).query).get("portal", [portal])[0]
         if pid not in user["portals"]:
             return self.json(403, {"error": "no access to this portal"})
