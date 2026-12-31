@@ -85,10 +85,14 @@ def clean_invoice(raw, portal, existing_id=None):
     items = []
     for it in raw.get("items", []):
         qty = float(it.get("qty") or 0); rate = float(it.get("rate") or 0)
+        disc = float(it.get("discount") or 0)
+        if disc < 0 or disc > 100:
+            raise ValueError("Discount must be between 0 and 100 percent")
         name = str(it.get("name", "")).strip(); code = str(it.get("code", "")).strip()
         if not name and qty == 0: continue
         items.append({"code": code, "name": name, "qty": qty, "rate": rate,
-                      "amount": round(qty * rate, 2)})
+                      "discount": disc,
+                      "amount": round(qty * rate * (1 - disc / 100), 2)})
     if not items: raise ValueError("Add at least one book line" if portal=="qna" else "Add at least one item line")
     total_qty = sum(i["qty"] for i in items)
     total = round(sum(i["amount"] for i in items), 2)
@@ -300,7 +304,10 @@ class PgStore:
             cur.execute("""CREATE TABLE IF NOT EXISTS portal_invoice_items(
               id SERIAL PRIMARY KEY, invoice_id TEXT NOT NULL
                 REFERENCES portal_invoices(id) ON DELETE CASCADE,
-              code TEXT, name TEXT, qty NUMERIC, rate NUMERIC, amount NUMERIC)""")
+              code TEXT, name TEXT, qty NUMERIC, rate NUMERIC, amount NUMERIC,
+              discount NUMERIC NOT NULL DEFAULT 0)""")
+            cur.execute("""ALTER TABLE portal_invoice_items
+              ADD COLUMN IF NOT EXISTS discount NUMERIC NOT NULL DEFAULT 0""")
             cur.execute("""CREATE TABLE IF NOT EXISTS book_catalog(
               id TEXT PRIMARY KEY, code TEXT DEFAULT '', title TEXT UNIQUE NOT NULL,
               author TEXT DEFAULT '', rate NUMERIC NOT NULL DEFAULT 0,
@@ -350,9 +357,10 @@ class PgStore:
                     (inv["id"], inv["portal"], inv["memoNo"], inv["date"], inv["name"],
                      inv["cell"], inv["address"], inv["totalQty"], inv["total"]))
         for it in inv["items"]:
-            cur.execute("""INSERT INTO portal_invoice_items(invoice_id,code,name,qty,rate,amount)
-                           VALUES (%s,%s,%s,%s,%s,%s)""",
-                        (inv["id"], it["code"], it["name"], it["qty"], it["rate"], it["amount"]))
+            cur.execute("""INSERT INTO portal_invoice_items(invoice_id,code,name,qty,rate,amount,discount)
+                           VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                        (inv["id"], it["code"], it["name"], it["qty"], it["rate"], it["amount"],
+                         it.get("discount", 0)))
     def portals(self):
         with self.conn() as c, c.cursor() as cur:
             cur.execute("SELECT id,name,title,address,cell,email,web,sign,first_memo FROM portals")
@@ -401,10 +409,11 @@ class PgStore:
                            FROM portal_invoices WHERE portal_id=%s ORDER BY memo_no""", (portal,))
             out = []
             for r in cur.fetchall():
-                cur.execute("""SELECT code,name,qty,rate,amount FROM portal_invoice_items
+                cur.execute("""SELECT code,name,qty,rate,amount,discount FROM portal_invoice_items
                                WHERE invoice_id=%s ORDER BY id""", (r[0],))
                 items = [{"code": i[0] or "", "name": i[1], "qty": float(i[2]),
-                          "rate": float(i[3]), "amount": float(i[4])} for i in cur.fetchall()]
+                          "rate": float(i[3]), "amount": float(i[4]),
+                          "discount": float(i[5] or 0)} for i in cur.fetchall()]
                 out.append({"id": r[0], "portal": portal, "memoNo": r[1], "date": str(r[2]),
                             "name": r[3] or "", "cell": r[4] or "", "address": r[5] or "",
                             "items": items, "totalQty": float(r[6]), "total": float(r[7]),
@@ -426,9 +435,10 @@ class PgStore:
                 if cur.rowcount == 0: raise KeyError("invoice not found")
                 cur.execute("DELETE FROM portal_invoice_items WHERE invoice_id=%s", (inv["id"],))
                 for it in inv["items"]:
-                    cur.execute("""INSERT INTO portal_invoice_items(invoice_id,code,name,qty,rate,amount)
-                                   VALUES (%s,%s,%s,%s,%s,%s)""",
-                                (inv["id"], it["code"], it["name"], it["qty"], it["rate"], it["amount"]))
+                    cur.execute("""INSERT INTO portal_invoice_items(invoice_id,code,name,qty,rate,amount,discount)
+                                   VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                                (inv["id"], it["code"], it["name"], it["qty"], it["rate"], it["amount"],
+                                 it.get("discount", 0)))
         except self.psycopg.errors.UniqueViolation:
             raise ValueError(f"Memo {inv['memoNo']} already exists in this portal")
         return inv
@@ -473,12 +483,16 @@ PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Invoice Portal</title>
 <style>
+@font-face{font-family:"Kalpurush";src:url("/font/kalpurush.woff2") format("woff2");
+font-weight:400 700;font-display:swap}
 :root{--bg:#0b0d0c;--card:#141716;--raised:#1c201e;--ink:#f2f4f2;--ink2:#b7beb9;--muted:#8a938d;
 --line:rgba(255,255,255,.09);--accent:#22c55e;--accent-ink:#06130a;--danger:#f87171;--r:12px}
 body[data-portal=hulkenstein]{--accent:#22c55e}
 body[data-portal=qna]{--accent:#e7e5e4;--accent-ink:#111}
 *{box-sizing:border-box}html,body{overflow-x:clip}body{margin:0;background:var(--bg);color:var(--ink);
-font:16px/1.55 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+font:16px/1.55 -apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Kalpurush",sans-serif}
+input,textarea,select,button,.sug,.inv b,td,th{font-family:inherit}
+.bn,.c-name,#bookListBox b{font-family:"Kalpurush",-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
 .wrap{max-width:1180px;margin:0 auto;padding:0 20px 64px;display:grid;grid-template-columns:230px 1fr;gap:0 32px}
 .side{position:sticky;top:0;height:100vh;overflow-y:auto;min-width:0;padding:22px 0;border-right:1px solid var(--line);display:flex;flex-direction:column}
 .main{min-width:0;padding-top:8px}
@@ -540,16 +554,22 @@ background:var(--raised);color:var(--ink);font:inherit;font-weight:500;cursor:po
 @media(max-width:640px){
  #viewNew table thead{display:none}
  .kpi b{font-size:18px}
- #items tr{display:grid;grid-template-columns:84px 1fr 44px;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+ #items tr{display:grid;grid-template-columns:80px 1fr 1fr 44px;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
  #items td{padding:0}
- #items td.c2{grid-column:2}#items td.c5{grid-column:2;text-align:right;padding-top:12px}
- #items td.c3{grid-column:1}#items td.c4{grid-column:2}
- body[data-portal=hulkenstein] #items tr{grid-template-columns:1fr 1fr 44px}
- body[data-portal=hulkenstein] #items td.c2{grid-column:1/3}
- body[data-portal=hulkenstein] #items td.c6{grid-column:3;grid-row:1}
- body[data-portal=hulkenstein] #items td.c3{grid-column:1}
- body[data-portal=hulkenstein] #items td.c4{grid-column:2}
- body[data-portal=hulkenstein] #items td.c5{grid-column:1/4}
+ #items td.c1{grid-column:1;grid-row:1}
+ #items td.c2{grid-column:2/4;grid-row:1}
+ #items td.c7{grid-column:4;grid-row:1}
+ #items td.c3{grid-column:1;grid-row:2}
+ #items td.c4{grid-column:2;grid-row:2}
+ #items td.c5{grid-column:3;grid-row:2}
+ #items td.c6{grid-column:2/5;grid-row:3;text-align:right;padding-top:2px}
+ body[data-portal=hulkenstein] #items tr{grid-template-columns:1fr 1fr 1fr 44px}
+ body[data-portal=hulkenstein] #items td.c2{grid-column:1/4;grid-row:1}
+ body[data-portal=hulkenstein] #items td.c7{grid-column:4;grid-row:1}
+ body[data-portal=hulkenstein] #items td.c3{grid-column:1;grid-row:2}
+ body[data-portal=hulkenstein] #items td.c4{grid-column:2;grid-row:2}
+ body[data-portal=hulkenstein] #items td.c5{grid-column:3;grid-row:2}
+ body[data-portal=hulkenstein] #items td.c6{grid-column:1/5;grid-row:3}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .totals .big{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -578,7 +598,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 #printArea{display:none}
 @media print{
  body>*{display:none!important}
- #printArea{display:block!important;color:#000;font:14px/1.5 Georgia,"Times New Roman",serif}
+ #printArea{display:block!important;color:#000;font:14px/1.5 Georgia,"Times New Roman","Kalpurush",serif}
  @page{size:A4;margin:14mm}
  .p-head{text-align:center;border-bottom:2.5px solid #000;padding-bottom:8px;position:relative}
  .p-head img{height:64px;width:auto;object-fit:contain}
@@ -596,7 +616,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
  .p-sign{display:flex;justify-content:space-between;margin-top:64px;font-size:13px}
  .p-sign span{border-top:1px solid #000;padding-top:4px;width:200px;text-align:center}
  /* Hulkenstein cash memo (reference design) */
- .h-memo{font:14px/1.45 Arial,Helvetica,sans-serif;color:#14301d;
+ .h-memo{font:14px/1.45 Arial,Helvetica,"Kalpurush",sans-serif;color:#14301d;
   -webkit-print-color-adjust:exact;print-color-adjust:exact}
  .h-bar{height:7px;background:#12a94b}
  .h-top{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;padding:22px 4px 6px}
@@ -671,12 +691,13 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 </div>
 <label>Address</label><input id="fAddr" autocomplete="off">
 <label style="margin-top:20px" id="itemsLabel">Books</label>
-<table><thead><tr id="itemsHead"><th style="width:17%">SL no</th><th>Particular</th>
-<th style="width:15%">Qty</th><th style="width:17%">Rate</th><th style="width:17%" class="num">Amount</th><th></th></tr></thead>
+<table><thead><tr id="itemsHead"><th style="width:13%">SL no</th><th>Particular</th>
+<th style="width:11%">Qty</th><th style="width:14%">Rate</th><th style="width:13%">Discount %</th><th style="width:16%" class="num">Amount</th><th></th></tr></thead>
 <tbody id="items"></tbody></table>
 <div class="row"><button class="btn ghost" id="addBtn" onclick="addRow()">+ Add book</button></div>
 <div class="totals">
 <p>Total quantity <b id="tQty">0</b></p>
+<p id="tSubRow" style="display:none">Subtotal ৳<span id="tSub">0</span> · Discount −৳<span id="tDisc">0</span></p>
 <div class="big">Total ৳<span id="tAmt">0</span></div>
 <p id="tWords"></p></div>
 <div class="row">
@@ -804,6 +825,7 @@ function openSug(input,kind,tr){const b=sugBox();
 function pickSug(x){if(!SUG||!x)return;const tr=SUG.tr;
  tr.querySelector('.c-name').value=x.name;
  tr.querySelector('.c-rate').value=x.rate;
+ const de=tr.querySelector('.c-disc');if(de)de.value=x.discount||'';
  const c=tr.querySelector('.c-code');if(c&&x.code)c.value=x.code;
  closeSug();calc();
  const q=tr.querySelector('.c-qty');if(q)q.focus();}
@@ -832,15 +854,18 @@ function addRow(it={}){const tr=document.createElement('tr');
  `<td class="c2"><input class="c-name" placeholder="${hulk?'Item description':'Book name'}" aria-label="${hulk?'Item description':'Book name'}" value="${esc(it.name||'')}" autocomplete="off"></td>
  <td class="c3"><input class="c-qty num" type="number" inputmode="decimal" placeholder="Qty" aria-label="Quantity" value="${it.qty??''}"></td>
  <td class="c4"><input class="c-rate num" type="number" inputmode="decimal" step="any" placeholder="Rate" aria-label="Rate" value="${it.rate??''}"></td>
- <td class="amt num c5">0</td><td class="c6"><button class="del" title="Remove line" aria-label="Remove line">×</button></td>`;
+ <td class="c5"><input class="c-disc num" type="number" inputmode="decimal" step="any" min="0" max="100" placeholder="Disc %" aria-label="Discount percent" value="${it.discount??''}"></td>
+ <td class="amt num c6">0</td><td class="c7"><button class="del" title="Remove line" aria-label="Remove line">×</button></td>`;
  tr.querySelector('.del').onclick=()=>{tr.remove();calc();};
  const codeEl=tr.querySelector('.c-code');
  if(codeEl)codeEl.addEventListener('change',e=>{
    const b=BOOKS.find(x=>x.code===e.target.value.trim());
-   if(b){tr.querySelector('.c-name').value=b.name;tr.querySelector('.c-rate').value=b.rate;calc();}});
+   if(b){tr.querySelector('.c-name').value=b.name;tr.querySelector('.c-rate').value=b.rate;
+     const de=tr.querySelector('.c-disc');if(de)de.value=b.discount||'';calc();}});
  tr.querySelector('.c-name').addEventListener('change',e=>{
    const b=BOOKS.find(x=>x.name.toLowerCase()===e.target.value.trim().toLowerCase());
    if(b){tr.querySelector('.c-rate').value=b.rate;
+     const de=tr.querySelector('.c-disc');if(de)de.value=b.discount||'';
      if(codeEl&&b.code)codeEl.value=b.code;calc();}});
  tr.querySelectorAll('input').forEach(i=>i.addEventListener('input',calc));
  attachSug(tr.querySelector('.c-name'),'name',tr);
@@ -849,7 +874,8 @@ function addRow(it={}){const tr=document.createElement('tr');
 function readItems(){return [...$('items').rows].map(tr=>({
  code:(tr.querySelector('.c-code')?.value||'').trim(),name:tr.querySelector('.c-name').value.trim(),
  qty:parseFloat(tr.querySelector('.c-qty').value)||0,
- rate:parseFloat(tr.querySelector('.c-rate').value)||0})).filter(i=>i.name||i.qty);}
+ rate:parseFloat(tr.querySelector('.c-rate').value)||0,
+ discount:parseFloat(tr.querySelector('.c-disc')?.value)||0})).filter(i=>i.name||i.qty);}
 const ONES="zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
 const TENS=["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"];
 function words(n){n=Math.floor(n);if(n<20)return ONES[n];
@@ -859,11 +885,17 @@ function words(n){n=Math.floor(n);if(n<20)return ONES[n];
   if(n>=d)return words(Math.floor(n/d))+" "+s+(n%d?" "+words(n%d):"");return""+n;}
 function inWords(a){const t=Math.floor(a),p=Math.round((a-t)*100);
  return words(t)[0].toUpperCase()+words(t).slice(1)+" taka"+(p?" and "+words(p)+" paisa":"")+" only";}
-function calc(){let tq=0,ta=0;[...$('items').rows].forEach(tr=>{
+function calc(){let tq=0,ta=0,sub=0;[...$('items').rows].forEach(tr=>{
  const q=parseFloat(tr.querySelector('.c-qty').value)||0,
-       r=parseFloat(tr.querySelector('.c-rate').value)||0;
- tr.querySelector('.amt').textContent=fmt(q*r);tq+=q;ta+=q*r;});
+       r=parseFloat(tr.querySelector('.c-rate').value)||0,
+       d=Math.min(100,Math.max(0,parseFloat(tr.querySelector('.c-disc')?.value)||0));
+ const amt=Math.round(q*r*(1-d/100)*100)/100;
+ tr.querySelector('.amt').textContent=fmt(amt);tq+=q;ta+=amt;sub+=q*r;});
+ ta=Math.round(ta*100)/100;
  $('tQty').textContent=fmt(tq);$('tAmt').textContent=fmt(ta);
+ const discAmt=Math.round((sub-ta)*100)/100;
+ $('tSubRow').style.display=discAmt>0?'':'none';
+ $('tSub').textContent=fmt(sub);$('tDisc').textContent=fmt(discAmt);
  $('tWords').textContent=ta?("In words: "+inWords(ta)):"";return{tq,ta};}
 function localDate(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 function nextMemo(){return INVOICES.length?Math.max(...INVOICES.map(i=>i.memoNo))+1:(HEADER?HEADER.firstMemo:1);}
@@ -932,8 +964,9 @@ function printInvoice(inv){
   const rows=inv.items.map((i,ix)=>`<tr><td class="ctr">${ix+1}</td>
    <td>${esc(i.name)}</td>
    <td class="ctr">${fmt(i.qty)}</td><td class="num">${fmt(i.rate)}</td>
+   <td class="ctr">${i.discount?fmt(i.discount)+'%':'—'}</td>
    <td class="num">${fmt(i.amount)}</td></tr>`).join('');
-  const pad='<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td></tr>'
+  const pad='<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>'
    .repeat(Math.max(0,12-inv.items.length));
   $('printArea').innerHTML=`<div class="h-memo"><div class="h-bar"></div>
   <div class="h-top"><img src="/logo/hulkenstein.png" alt="Hulkenstein">
@@ -943,9 +976,10 @@ function printInvoice(inv){
   <div class="h-rule"></div>
   <div class="h-line"><b>Name:</b><span>${esc(inv.name)}${inv.cell?' &nbsp;·&nbsp; Cell: '+esc(inv.cell):''}</span></div>
   <div class="h-line"><b>Address:</b><span>${esc(inv.address)}</span></div>
-  <table><thead><tr><th style="width:9%">SL</th><th style="width:41%">DESCRIPTION</th>
-  <th style="width:15%">QTY</th><th style="width:15%">RATE</th>
-  <th style="width:20%">AMOUNT</th></tr></thead><tbody>${rows}${pad}</tbody></table>
+  <table><thead><tr><th style="width:8%">SL</th><th style="width:37%">DESCRIPTION</th>
+  <th style="width:12%">QTY</th><th style="width:14%">RATE</th>
+  <th style="width:11%">DISC %</th>
+  <th style="width:18%">AMOUNT</th></tr></thead><tbody>${rows}${pad}</tbody></table>
   <div class="h-total"><div class="h-words"><b>In words:</b><span>${esc(inv.inWords)}</span></div>
   <div class="h-box"><div>TOTAL</div><div>${fmt(inv.total)}<small>${fmt(inv.totalQty)} items</small></div></div></div>
   <div class="h-rule" style="border-top:1px solid #7d8a80;margin-top:34px"></div>
@@ -963,11 +997,12 @@ function printInvoice(inv){
  <div class="p-cust"><b>Name:</b> ${esc(inv.name)}${inv.cell?' &nbsp; <b>Cell:</b> '+esc(inv.cell):''}
  ${inv.address?'<br><b>Address:</b> '+esc(inv.address):''}</div>
  <table><thead><tr><th>SL No</th><th>Particular</th><th class="num">Quantity</th>
- <th class="num">Rate</th><th class="num">Amount</th></tr></thead><tbody>
+ <th class="num">Rate</th><th class="num">Discount %</th><th class="num">Amount</th></tr></thead><tbody>
  ${inv.items.map(i=>`<tr><td>${esc(i.code)}</td><td>${esc(i.name)}</td>
  <td class="num">${fmt(i.qty)}</td><td class="num">${fmt(i.rate)}</td>
+ <td class="num">${i.discount?fmt(i.discount)+'%':'—'}</td>
  <td class="num">${fmt(i.amount)}</td></tr>`).join('')}
- <tr><td colspan="2"><b>Total</b></td><td class="num"><b>${fmt(inv.totalQty)}</b></td><td></td>
+ <tr><td colspan="2"><b>Total</b></td><td class="num"><b>${fmt(inv.totalQty)}</b></td><td></td><td></td>
  <td class="num"><b>${fmt(inv.total)}</b></td></tr></tbody></table>
  <p class="p-words">In words: ${esc(inv.inWords)}</p>
  <div class="p-sign"><span>Customer signature</span><span>${esc(HEADER.sign)}</span></div>`;
@@ -1046,7 +1081,7 @@ function applyHeader(){document.body.dataset.portal=PORTAL;
   $('ovChartNote').textContent='No purchases in the last 14 days.';
   $('itemsLabel').textContent='Items';
   $('addBtn').textContent='+ Add item';
-  $('itemsHead').innerHTML='<th>Description</th><th style="width:15%">Qty</th><th style="width:17%">Rate</th><th style="width:17%" class="num">Amount</th><th></th>';
+  $('itemsHead').innerHTML='<th>Description</th><th style="width:12%">Qty</th><th style="width:15%">Rate</th><th style="width:14%">Discount %</th><th style="width:17%" class="num">Amount</th><th></th>';
  }}
 (async()=>{try{ME=await api('/api/me');PORTAL=ME.portal;HEADER=ME.header;
  if(ME.role==='admin'){$('tabUsers').style.display='';$('tabSettings').style.display='';
@@ -1058,7 +1093,8 @@ function applyHeader(){document.body.dataset.portal=PORTAL;
 
 LOGIN = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Invoice Portal — Login</title>
-<style>body{margin:0;background:#0b0d0c;color:#f2f4f2;font:15px/1.5 -apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+<style>@font-face{font-family:"Kalpurush";src:url("/font/kalpurush.woff2") format("woff2");font-weight:400 700;font-display:swap}
+body{margin:0;background:#0b0d0c;color:#f2f4f2;font:15px/1.5 -apple-system,"Segoe UI",Roboto,Arial,"Kalpurush",sans-serif}
 .box{max-width:380px;margin:10vh auto;padding:24px}h1{font-size:24px;margin:0 0 4px}
 p{color:#8a938d;margin:0 0 16px}.portal{display:block;width:100%;text-align:left;padding:16px;margin:0 0 10px;
 border:1px solid rgba(255,255,255,.1);border-radius:14px;background:#141716;color:#f2f4f2;font:inherit;cursor:pointer;min-height:56px}
@@ -1141,6 +1177,16 @@ class H(BaseHTTPRequestHandler):
                 return self.json(404, {"error": "logo not found"})
             return self.send_body(200, data, "image/png",
                                   {"Cache-Control": "public, max-age=86400"})
+        if u.path == "/font/kalpurush.woff2":
+            import os
+            f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets",
+                             "kalpurush.woff2")
+            try:
+                with open(f, "rb") as fh: data = fh.read()
+            except OSError:
+                return self.json(404, {"error": "font not found"})
+            return self.send_body(200, data, "font/woff2",
+                                  {"Cache-Control": "public, max-age=31536000, immutable"})
         if u.path == "/login":
             return self.send_body(200, LOGIN, "text/html; charset=utf-8")
         if u.path == "/logout":
@@ -1170,18 +1216,24 @@ class H(BaseHTTPRequestHandler):
             invs = STORE.invoices(portal)
             if u.path == "/api/invoices":
                 books = {}
+                last_disc = {}
+                for inv in sorted(invs, key=lambda i: i["memoNo"]):
+                    for it in inv["items"]:
+                        last_disc[norm_title(it["name"])] = it.get("discount", 0)
                 if portal == "qna":
                     for c in STORE.catalog():
                         books[norm_title(c["title"])] = {
                             "code": c.get("code", ""), "name": c["title"],
                             "rate": c["rate"], "author": c.get("author", ""),
+                            "discount": last_disc.get(norm_title(c["title"]), 0),
                             "catalogId": c.get("id", "")}
                 for inv in sorted(invs, key=lambda i: i["memoNo"]):
                     for it in inv["items"]:
                         if norm_title(it["name"]) not in books:
                             books[norm_title(it["name"])] = {
                                 "code": it["code"], "name": it["name"],
-                                "rate": it["rate"]}
+                                "rate": it["rate"],
+                                "discount": it.get("discount", 0)}
                 return self.json(200, {"invoices": invs, "portal": portal,
                     "books": sorted(books.values(), key=lambda b: (b["code"], b["name"]))})
             frm = q.get("from", [""])[0]; to = q.get("to", [""])[0]
