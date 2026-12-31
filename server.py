@@ -101,6 +101,13 @@ def clean_invoice(raw, portal, existing_id=None):
             "name": str(raw.get("name", "")).strip(), "cell": str(raw.get("cell", "")).strip(),
             "address": str(raw.get("address", "")).strip(), "items": items,
             "totalQty": total_qty, "total": total, "inWords": in_words(total)}
+def audit_entry(user, portal, action, memo_no="", customer="", total="", detail=""):
+    import datetime
+    return {"id": uuid.uuid4().hex[:12],
+            "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "user": user["username"] if user else "", "role": user["role"] if user else "",
+            "portal": portal or "", "action": action, "memoNo": memo_no,
+            "customer": customer or "", "total": total, "detail": detail or ""}
 def hash_pw(pw):
     salt = secrets.token_bytes(16)
     dk = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, 200_000)
@@ -178,6 +185,7 @@ def migrate_json(data):
     data.setdefault("portals", json.loads(json.dumps(PORTALS)))
     data.setdefault("users", [])
     data.setdefault("catalog", [])
+    data.setdefault("audit", [])
     for inv in data.get("invoices", []): inv.setdefault("portal", "qna")
     return data
 class JsonStore:
@@ -272,6 +280,14 @@ class JsonStore:
                 raise ValueError("A book with this exact name already exists")
             data["catalog"].append(entry); return entry
         return self._mutate(fn)
+    def add_audit(self, entry):
+        def fn(data):
+            data.setdefault("audit", []).append(entry)
+            data["audit"] = data["audit"][-2000:]
+            return entry
+        return self._mutate(fn)
+    def audit(self):
+        return list(reversed(migrate_json(json_load()).get("audit", [])))
     def bulk_catalog(self, updates=None, percent=None):
         def fn(data):
             n = 0
@@ -321,6 +337,12 @@ class PgStore:
               discount NUMERIC NOT NULL DEFAULT 0)""")
             cur.execute("""ALTER TABLE portal_invoice_items
               ADD COLUMN IF NOT EXISTS discount NUMERIC NOT NULL DEFAULT 0""")
+            cur.execute("ALTER TABLE portal_invoices ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT ''")
+            cur.execute("ALTER TABLE portal_invoices ADD COLUMN IF NOT EXISTS updated_by TEXT DEFAULT ''")
+            cur.execute("""CREATE TABLE IF NOT EXISTS audit_log(
+              id TEXT PRIMARY KEY, ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+              username TEXT, role TEXT, portal TEXT, action TEXT, memo_no TEXT,
+              customer TEXT, total TEXT, detail TEXT)""")
             cur.execute("""CREATE TABLE IF NOT EXISTS book_catalog(
               id TEXT PRIMARY KEY, code TEXT DEFAULT '', title TEXT UNIQUE NOT NULL,
               author TEXT DEFAULT '', rate NUMERIC NOT NULL DEFAULT 0,
@@ -366,9 +388,11 @@ class PgStore:
             self._insert(cur, inv)
         return True
     def _insert(self, cur, inv):
-        cur.execute("""INSERT INTO portal_invoices VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        cur.execute("""INSERT INTO portal_invoices(id,portal_id,memo_no,date,name,cell,address,total_qty,total,created_by,updated_by)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                     (inv["id"], inv["portal"], inv["memoNo"], inv["date"], inv["name"],
-                     inv["cell"], inv["address"], inv["totalQty"], inv["total"]))
+                     inv["cell"], inv["address"], inv["totalQty"], inv["total"],
+                     inv.get("createdBy", ""), inv.get("updatedBy", "")))
         for it in inv["items"]:
             cur.execute("""INSERT INTO portal_invoice_items(invoice_id,code,name,qty,rate,amount,discount)
                            VALUES (%s,%s,%s,%s,%s,%s,%s)""",
@@ -418,7 +442,8 @@ class PgStore:
         return {"deleted": username}
     def invoices(self, portal):
         with self.conn() as c, c.cursor() as cur:
-            cur.execute("""SELECT id,memo_no,date,name,cell,address,total_qty,total
+            cur.execute("""SELECT id,memo_no,date,name,cell,address,total_qty,total,
+                           COALESCE(created_by,''),COALESCE(updated_by,'')
                            FROM portal_invoices WHERE portal_id=%s ORDER BY memo_no""", (portal,))
             out = []
             for r in cur.fetchall():
@@ -430,6 +455,7 @@ class PgStore:
                 out.append({"id": r[0], "portal": portal, "memoNo": r[1], "date": str(r[2]),
                             "name": r[3] or "", "cell": r[4] or "", "address": r[5] or "",
                             "items": items, "totalQty": float(r[6]), "total": float(r[7]),
+                            "createdBy": r[8], "updatedBy": r[9],
                             "inWords": in_words(float(r[7]))})
             return out
     def add_invoice(self, inv):
@@ -442,9 +468,11 @@ class PgStore:
         try:
             with self.conn() as c, c.cursor() as cur:
                 cur.execute("""UPDATE portal_invoices SET memo_no=%s,date=%s,name=%s,cell=%s,
-                  address=%s,total_qty=%s,total=%s WHERE id=%s AND portal_id=%s""",
+                  address=%s,total_qty=%s,total=%s,created_by=%s,updated_by=%s
+                  WHERE id=%s AND portal_id=%s""",
                   (inv["memoNo"], inv["date"], inv["name"], inv["cell"], inv["address"],
-                   inv["totalQty"], inv["total"], inv["id"], inv["portal"]))
+                   inv["totalQty"], inv["total"], inv.get("createdBy", ""),
+                   inv.get("updatedBy", ""), inv["id"], inv["portal"]))
                 if cur.rowcount == 0: raise KeyError("invoice not found")
                 cur.execute("DELETE FROM portal_invoice_items WHERE invoice_id=%s", (inv["id"],))
                 for it in inv["items"]:
@@ -484,6 +512,21 @@ class PgStore:
         except self.psycopg.errors.UniqueViolation:
             raise ValueError("A book with this exact name already exists")
         return entry
+    def add_audit(self, entry):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("""INSERT INTO audit_log(id,ts,username,role,portal,action,memo_no,customer,total,detail)
+              VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+              (entry["id"], entry["ts"], entry["user"], entry["role"], entry["portal"],
+               entry["action"], str(entry["memoNo"]), entry["customer"],
+               str(entry["total"]), entry["detail"]))
+        return entry
+    def audit(self):
+        with self.conn() as c, c.cursor() as cur:
+            cur.execute("""SELECT id,ts,username,role,portal,action,memo_no,customer,total,detail
+              FROM audit_log ORDER BY ts DESC LIMIT 2000""")
+            return [{"id": r[0], "ts": r[1].isoformat(), "user": r[2], "role": r[3],
+                     "portal": r[4], "action": r[5], "memoNo": r[6], "customer": r[7],
+                     "total": r[8], "detail": r[9]} for r in cur.fetchall()]
     def bulk_catalog(self, updates=None, percent=None):
         n = 0
         with self.conn() as c, c.cursor() as cur:
@@ -692,6 +735,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <button id="tabReport" onclick="show('report')">Book report</button>
 <button id="tabBooks" onclick="show('books')" style="display:none">Books</button>
 <button id="tabUsers" onclick="show('users')" style="display:none">Users</button>
+<button id="tabHistory" onclick="show('history')" style="display:none">History</button>
 <button id="tabSettings" onclick="show('settings')" style="display:none">Settings</button>
 </nav></aside>
 <main class="main">
@@ -787,6 +831,20 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <button class="btn ghost" onclick="hideUserForm()">Cancel</button></div>
 </div>
 </section>
+<section id="viewHistory" style="display:none">
+<h2 style="font-size:22px;margin:10px 0 4px">History</h2>
+<p class="sub" style="margin:0 0 14px">Who created, edited or deleted invoices. Admin only — never printed on memos.</p>
+<div class="grid">
+<div><label>Portal</label><select id="hPortal" onchange="renderHistory()" style="width:100%;padding:12px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);color:inherit;font:inherit;min-height:48px">
+<option value="">All portals</option><option value="qna">QNA Publication</option><option value="hulkenstein">Hulkenstein</option></select></div>
+<div><label>Action</label><select id="hAction" onchange="renderHistory()" style="width:100%;padding:12px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);color:inherit;font:inherit;min-height:48px">
+<option value="">All actions</option><option value="created">Invoice created</option><option value="edited">Invoice edited</option>
+<option value="deleted">Invoice deleted</option><option value="price">Price changed</option>
+<option value="user">User account</option><option value="login">Login</option></select></div>
+</div>
+<label>Search user, memo or customer</label><input id="hSearch" oninput="renderHistory()" autocomplete="off">
+<div id="historyBox" style="margin-top:10px"></div>
+</section>
 <section id="viewSettings" style="display:none">
 <p style="color:var(--ink2)">Memo header for this portal.</p>
 <label>Title</label><input id="sTitle"><label>Address</label><input id="sAddr">
@@ -810,11 +868,11 @@ async function api(path,opt){const r=await fetch(path,opt);
 async function loadAll(){const d=await api('/api/invoices?portal='+PORTAL);INVOICES=d.invoices;BOOKS=d.books;
 }
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-function show(v){closeSug();['overview','new','list','report','books','users','settings'].forEach(x=>{
+function show(v){closeSug();['overview','new','list','report','books','users','history','settings'].forEach(x=>{
  $('view'+x[0].toUpperCase()+x.slice(1)).style.display=x===v?'':'none';
  $('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===v);});
  const tb=$('tab'+v[0].toUpperCase()+v.slice(1));if(tb)tb.scrollIntoView({inline:'center',block:'nearest'});
- if(v==='overview')renderOverview();if(v==='list')renderList();if(v==='report')renderReport();if(v==='books')renderBooks();if(v==='users')renderUsers();if(v==='settings')fillSettings();}
+ if(v==='overview')renderOverview();if(v==='list')renderList();if(v==='report')renderReport();if(v==='books')renderBooks();if(v==='users')renderUsers();if(v==='history')renderHistory();if(v==='settings')fillSettings();}
 /* Custom touch-friendly suggestions (native datalist does not open reliably on phones) */
 let SUG=null;
 function sugBox(){let b=$('sugBox');if(!b){b=document.createElement('div');
@@ -974,7 +1032,8 @@ function renderList(){const q=$('search').value.toLowerCase();
   i.name.toLowerCase().includes(q)||i.cell.includes(q))
   .sort((a,b)=>b.memoNo-a.memoNo);
  $('listBox').innerHTML=rows.length?rows.map(i=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="openInvoice('${i.id}')">
-  <div><b>Memo ${i.memoNo}</b> · ${esc(i.name)||'—'}<small>${i.date} · ${fmt(i.totalQty)} ${PORTAL==='hulkenstein'?'items':'pcs'}${i.cell?' · '+esc(i.cell):''}</small></div>
+  <div><b>Memo ${i.memoNo}</b> · ${esc(i.name)||'—'}<small>${i.date} · ${fmt(i.totalQty)} ${PORTAL==='hulkenstein'?'items':'pcs'}${i.cell?' · '+esc(i.cell):''}</small>
+  <small>Created by ${esc(i.createdBy||'unknown (before history)')}${i.updatedBy?' · edited by '+esc(i.updatedBy):''}</small></div>
   <div class="amt">৳${fmt(i.total)}<small>tap to open</small></div></div>`).join('')
   :'<p style="color:var(--muted)">No invoices found.</p>';}
 async function renderReport(){const f=$('rFrom').value,t=$('rTo').value;
@@ -1093,6 +1152,21 @@ async function delBook(){if(!EDIT_BOOK)return;
  if(!confirm('Delete this book from catalog?'))return;
  try{await api('/api/catalog/'+EDIT_BOOK.id,{method:'DELETE'});
  msg('Book deleted',true);clearBook();await loadAll();renderBooks();}catch(e){msg(e.message);}}
+let AUDIT=[];
+async function renderHistory(){const d=await api('/api/audit');AUDIT=d.audit;
+ const pf=$('hPortal').value,af=$('hAction').value,q=($('hSearch').value||'').toLowerCase();
+ const rows=AUDIT.filter(a=>(!pf||a.portal===pf)&&(!af||a.action.startsWith(af))&&
+  (!q||(a.user+' '+a.memoNo+' '+a.customer+' '+a.detail).toLowerCase().includes(q)));
+ $('historyBox').innerHTML=rows.length?rows.map(a=>{
+  const when=new Date(a.ts).toLocaleString('en-GB',{timeZone:'Asia/Dhaka',
+   day:'2-digit',month:'short',year:'numeric',hour:'numeric',minute:'2-digit',hour12:true});
+  const label={'invoice created':'Invoice created','invoice edited':'Invoice edited',
+   'invoice deleted':'Invoice deleted'}[a.action]||a.action;
+  return `<div class="inv" style="cursor:default"><div><b>${esc(label)}</b>${a.memoNo?' · Memo '+esc(String(a.memoNo)):''}
+  <small>${esc(a.user)} (${esc(a.role)}) · ${esc(a.portal)} · ${when}</small>
+  ${a.customer?`<small>${esc(a.customer)}</small>`:''}${a.detail?`<small>${esc(a.detail)}</small>`:''}</div>
+  <div class="amt">${a.total!==''&&a.total!=null?'৳'+fmt(parseFloat(a.total)||0):''}</div></div>`;}).join('')
+ :'<p style="color:var(--muted)">No history yet. New invoice activity will appear here.</p>';}
 let USERS=[];
 async function renderUsers(){const d=await api('/api/users');USERS=d.users;
  $('userList').innerHTML=d.users.map((u,ix)=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="editUser(${ix})">
@@ -1144,7 +1218,7 @@ function applyHeader(){document.body.dataset.portal=PORTAL;
   $('itemsHead').innerHTML='<th>Description</th><th style="width:12%">Qty</th><th style="width:16%">Rate</th><th style="width:18%" class="num">Amount</th><th></th>';
  }}
 (async()=>{try{ME=await api('/api/me');PORTAL=ME.portal;HEADER=ME.header;
- if(ME.role==='admin'){$('tabUsers').style.display='';$('tabSettings').style.display='';
+ if(ME.role==='admin'){$('tabUsers').style.display='';$('tabSettings').style.display='';$('tabHistory').style.display='';
   if(PORTAL==='qna')$('tabBooks').style.display='';}
  if(ME.role!=='admin')$('btnDel').remove();
  applyHeader();await loadAll();resetForm();renderOverview();}catch(e){msg(e.message);}})();
@@ -1265,6 +1339,9 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/users":
             if user["role"] != "admin": return self.json(403, {"error": "admin only"})
             return self.json(200, {"users": STORE.list_users()})
+        if u.path == "/api/audit":
+            if user["role"] != "admin": return self.json(403, {"error": "admin only"})
+            return self.json(200, {"audit": STORE.audit()})
         if u.path == "/api/catalog":
             if "qna" not in user["portals"]:
                 return self.json(403, {"error": "no access to this portal"})
@@ -1319,6 +1396,8 @@ class H(BaseHTTPRequestHandler):
                 note_fail(key)
                 return self.json(401, {"error": "Wrong username, password, or no access to this portal."})
             clear_fail(key)
+            try: STORE.add_audit(audit_entry(user, portal, "login"))
+            except Exception: pass
             cookie = make_session(username, portal)
             return self.json(200, {"ok": True, "portal": portal},
                 {"Set-Cookie": f"portal={cookie}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax"})
@@ -1339,6 +1418,9 @@ class H(BaseHTTPRequestHandler):
                    "portals": portals, "active": bool(body.get("active", True))}
             if body.get("password"): rec["pw"] = hash_pw(str(body["password"]))
             STORE.upsert_user(rec)
+            try: STORE.add_audit(audit_entry(user, portal,
+                "user created" if not existing else "user updated", detail=username+" ("+rec["role"]+")"))
+            except Exception: pass
             return self.json(200, {"ok": True})
         if u.path == "/api/settings":
             if user["role"] != "admin": return self.json(403, {"error": "admin only"})
@@ -1353,11 +1435,19 @@ class H(BaseHTTPRequestHandler):
                 if body.get("percent") is not None:
                     pct = float(body["percent"])
                     if pct < 0 or pct > 100: raise ValueError("Percent must be 0-100")
-                    return self.json(200, STORE.bulk_catalog(percent=pct))
+                    r = STORE.bulk_catalog(percent=pct)
+                    try: STORE.add_audit(audit_entry(user, "qna", "price changed",
+                        detail=f"All {r['updated']} book prices set to {pct}% of cover"))
+                    except Exception: pass
+                    return self.json(200, r)
                 updates = [{"id": str(x["id"]), "code": str(x.get("code", "")).strip(),
                             "rate": float(x["rate"])} for x in body.get("updates", [])]
                 if any(x["rate"] < 0 for x in updates): raise ValueError("Price cannot be negative")
-                return self.json(200, STORE.bulk_catalog(updates=updates))
+                r = STORE.bulk_catalog(updates=updates)
+                try: STORE.add_audit(audit_entry(user, "qna", "price changed",
+                    detail=f"{r['updated']} book price(s) updated"))
+                except Exception: pass
+                return self.json(200, r)
             except Exception as e: return self.json(400, {"error": str(e)})
         if u.path == "/api/catalog":
             if user["role"] != "admin": return self.json(403, {"error": "admin only"})
@@ -1371,7 +1461,12 @@ class H(BaseHTTPRequestHandler):
                      "coverPrice": float(body.get("coverPrice") or rate),
                      "sellingPrice": float(body.get("sellingPrice") or rate),
                      "source": str(body.get("source", "manual"))}
-            try: return self.json(200, {"book": STORE.upsert_catalog(entry)})
+            try:
+                book = STORE.upsert_catalog(entry)
+                try: STORE.add_audit(audit_entry(user, "qna", "price changed",
+                    customer=entry["title"], total=entry["rate"], detail="Book saved in price list"))
+                except Exception: pass
+                return self.json(200, {"book": book})
             except ValueError as e: return self.json(400, {"error": str(e)})
         if u.path == "/api/invoices":
             pid = str(body.get("portal", portal))
@@ -1379,7 +1474,15 @@ class H(BaseHTTPRequestHandler):
                 return self.json(403, {"error": "no access to this portal"})
             try:
                 inv = clean_invoice(body, pid)
-                return self.json(201, {"invoice": STORE.add_invoice(inv)})
+                inv["createdBy"] = user["username"]
+                import datetime as _dt
+                inv["createdAt"] = _dt.datetime.now(_dt.timezone.utc).isoformat()
+                saved = STORE.add_invoice(inv)
+                try: STORE.add_audit(audit_entry(user, pid, "invoice created",
+                    saved["memoNo"], saved["name"], saved["total"],
+                    f"{len(saved['items'])} line(s), {saved['totalQty']} pcs/items"))
+                except Exception: pass
+                return self.json(201, {"invoice": saved})
             except Exception as e: return self.json(400, {"error": str(e)})
         return self.json(404, {"error": "not found"})
     def do_PUT(self):
@@ -1390,8 +1493,18 @@ class H(BaseHTTPRequestHandler):
         if pid not in user["portals"]:
             return self.json(403, {"error": "no access to this portal"})
         try:
+            old = next((i for i in STORE.invoices(pid) if i["id"] == iid), None)
             inv = clean_invoice(body, pid, existing_id=iid)
-            return self.json(200, {"invoice": STORE.update_invoice(inv)})
+            if old:
+                inv["createdBy"] = old.get("createdBy", "")
+                inv["createdAt"] = old.get("createdAt", "")
+            inv["updatedBy"] = user["username"]
+            saved = STORE.update_invoice(inv)
+            try: STORE.add_audit(audit_entry(user, pid, "invoice edited",
+                saved["memoNo"], saved["name"], saved["total"],
+                f"Total ৳{old['total'] if old else '?'} → ৳{saved['total']}"))
+            except Exception: pass
+            return self.json(200, {"invoice": saved})
         except KeyError as e: return self.json(404, {"error": str(e)})
         except Exception as e: return self.json(400, {"error": str(e)})
     def do_DELETE(self):
@@ -1405,15 +1518,31 @@ class H(BaseHTTPRequestHandler):
             name = unquote(iid)
             if name == user["username"]:
                 return self.json(400, {"error": "You cannot delete your own account"})
-            try: return self.json(200, STORE.delete_user(name))
+            try:
+                r = STORE.delete_user(name)
+                try: STORE.add_audit(audit_entry(user, portal, "user deleted", detail=name))
+                except Exception: pass
+                return self.json(200, r)
             except KeyError as e: return self.json(404, {"error": str(e)})
         if urlparse(self.path).path.startswith("/api/catalog/"):
-            try: return self.json(200, STORE.delete_catalog(iid))
+            try:
+                r = STORE.delete_catalog(iid)
+                try: STORE.add_audit(audit_entry(user, "qna", "price changed", detail="Book deleted from price list"))
+                except Exception: pass
+                return self.json(200, r)
             except KeyError as e: return self.json(404, {"error": str(e)})
         pid = parse_qs(urlparse(self.path).query).get("portal", [portal])[0]
         if pid not in user["portals"]:
             return self.json(403, {"error": "no access to this portal"})
-        try: return self.json(200, STORE.delete_invoice(pid, iid))
+        old = next((i for i in STORE.invoices(pid) if i["id"] == iid), None)
+        try:
+            r = STORE.delete_invoice(pid, iid)
+            if old:
+                try: STORE.add_audit(audit_entry(user, pid, "invoice deleted",
+                    old["memoNo"], old["name"], old["total"],
+                    f"Deleted snapshot: {len(old['items'])} line(s), {old['totalQty']} pcs/items, date {old['date']}, created by {old.get('createdBy') or 'unknown'}"))
+                except Exception: pass
+            return self.json(200, r)
         except KeyError as e: return self.json(404, {"error": str(e)})
 
 if __name__ == "__main__":
