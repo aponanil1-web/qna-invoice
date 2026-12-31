@@ -114,11 +114,22 @@ def clean_invoice(raw, portal, existing_id=None):
             raise ValueError("Type the customer name for Others")
     else:
         category = "others"
+    image = ""
+    if portal == "hulkenstein":
+        image = str(raw.get("image") or "").strip()
+        if image:
+            import re as _re
+            m = _re.match(r"^data:image/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$", image)
+            if not m:
+                raise ValueError("Attached file must be an image (JPG, PNG or WebP)")
+            if len(m.group(2)) * 3 // 4 > 1_500_000:
+                raise ValueError("Image is too large — keep it under 1.5 MB")
     return {"id": existing_id or uuid.uuid4().hex[:12], "portal": portal,
             "memoNo": int(raw["memoNo"]), "date": str(raw["date"]),
             "name": name, "customerCategory": category,
             "cell": str(raw.get("cell", "")).strip(),
             "address": str(raw.get("address", "")).strip(), "items": items,
+            "image": image,
             "totalQty": total_qty, "total": total, "inWords": in_words(total)}
 def audit_entry(user, portal, action, memo_no="", customer="", total="", detail=""):
     import datetime
@@ -362,6 +373,7 @@ class PgStore:
             cur.execute("ALTER TABLE portal_invoices ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT ''")
             cur.execute("ALTER TABLE portal_invoices ADD COLUMN IF NOT EXISTS updated_by TEXT DEFAULT ''")
             cur.execute("ALTER TABLE portal_invoices ADD COLUMN IF NOT EXISTS customer_category TEXT DEFAULT 'others'")
+            cur.execute("ALTER TABLE portal_invoices ADD COLUMN IF NOT EXISTS image TEXT DEFAULT ''")
             cur.execute("""UPDATE portal_invoices SET customer_category='rokomari'
               WHERE portal_id='qna' AND (lower(name) LIKE '%onnorokom%' OR lower(name) LIKE '%rokomari%')""")
             cur.execute("""UPDATE portal_invoices SET customer_category='nupur'
@@ -415,12 +427,12 @@ class PgStore:
             self._insert(cur, inv)
         return True
     def _insert(self, cur, inv):
-        cur.execute("""INSERT INTO portal_invoices(id,portal_id,memo_no,date,name,cell,address,total_qty,total,created_by,updated_by,customer_category)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        cur.execute("""INSERT INTO portal_invoices(id,portal_id,memo_no,date,name,cell,address,total_qty,total,created_by,updated_by,customer_category,image)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                     (inv["id"], inv["portal"], inv["memoNo"], inv["date"], inv["name"],
                      inv["cell"], inv["address"], inv["totalQty"], inv["total"],
                      inv.get("createdBy", ""), inv.get("updatedBy", ""),
-                     inv.get("customerCategory", "others")))
+                     inv.get("customerCategory", "others"), inv.get("image", "")))
         for it in inv["items"]:
             cur.execute("""INSERT INTO portal_invoice_items(invoice_id,code,name,qty,rate,amount,discount)
                            VALUES (%s,%s,%s,%s,%s,%s,%s)""",
@@ -472,7 +484,7 @@ class PgStore:
         with self.conn() as c, c.cursor() as cur:
             cur.execute("""SELECT id,memo_no,date,name,cell,address,total_qty,total,
                            COALESCE(created_by,''),COALESCE(updated_by,''),
-                           COALESCE(customer_category,'others')
+                           COALESCE(customer_category,'others'),COALESCE(image,'')
                            FROM portal_invoices WHERE portal_id=%s ORDER BY memo_no""", (portal,))
             out = []
             for r in cur.fetchall():
@@ -486,6 +498,7 @@ class PgStore:
                             "items": items, "totalQty": float(r[6]), "total": float(r[7]),
                             "createdBy": r[8], "updatedBy": r[9],
                             "customerCategory": r[10] if r[10] in CUSTOMER_CATEGORIES else infer_category(r[3]),
+                            "image": r[11] or "",
                             "inWords": in_words(float(r[7]))})
             return out
     def add_invoice(self, inv):
@@ -498,12 +511,12 @@ class PgStore:
         try:
             with self.conn() as c, c.cursor() as cur:
                 cur.execute("""UPDATE portal_invoices SET memo_no=%s,date=%s,name=%s,cell=%s,
-                  address=%s,total_qty=%s,total=%s,created_by=%s,updated_by=%s,customer_category=%s
+                  address=%s,total_qty=%s,total=%s,created_by=%s,updated_by=%s,customer_category=%s,image=%s
                   WHERE id=%s AND portal_id=%s""",
                   (inv["memoNo"], inv["date"], inv["name"], inv["cell"], inv["address"],
                    inv["totalQty"], inv["total"], inv.get("createdBy", ""),
                    inv.get("updatedBy", ""), inv.get("customerCategory", "others"),
-                   inv["id"], inv["portal"]))
+                   inv.get("image", ""), inv["id"], inv["portal"]))
                 if cur.rowcount == 0: raise KeyError("invoice not found")
                 cur.execute("DELETE FROM portal_invoice_items WHERE invoice_id=%s", (inv["id"],))
                 for it in inv["items"]:
@@ -684,6 +697,10 @@ padding:12px 4px;border-bottom:1px solid var(--line)}
 .totals p{margin:4px 0;color:var(--ink2)}
 .inv{display:flex;justify-content:space-between;gap:12px;min-width:0;padding:14px 4px;border-bottom:1px solid var(--line);cursor:pointer}
 .inv>div:first-child{min-width:0;overflow-wrap:anywhere}.inv b{font-weight:600}.inv small{color:var(--muted);display:block}
+.inv .thumb{width:52px;height:52px;object-fit:cover;border-radius:8px;border:1px solid var(--line);flex:none}
+.imgbox{margin-top:20px}
+.imgbox .prev{display:none;align-items:flex-start;gap:14px;margin-top:10px}
+.imgbox .prev img{max-width:min(320px,100%);max-height:240px;border-radius:12px;border:1px solid var(--line);cursor:pointer}
 .inv .amt{font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
 .inv .amt small{font-weight:400}
 .msg{padding:12px;border-radius:var(--r);margin:12px 0;display:none}
@@ -805,6 +822,16 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <div><label>Cell</label><input id="fCell" inputmode="tel" autocomplete="off"></div>
 </div>
 <label>Address</label><input id="fAddr" autocomplete="off">
+<div class="imgbox" id="imgBox" style="display:none">
+<label style="margin:0">Invoice image (bill / receipt photo)</label>
+<div class="row" style="margin-top:10px">
+<button type="button" class="btn ghost" id="btnAddImage" onclick="$('fImage').click()">Add image</button>
+<button type="button" class="btn ghost" id="btnRemoveImage" style="display:none;color:var(--danger)" onclick="removeImage()">Remove image</button>
+</div>
+<input id="fImage" type="file" accept="image/*" style="display:none" onchange="onImagePick(this)">
+<div class="prev" id="imgPrev"><img id="imgPreview" alt="Attached invoice image" title="Tap to view full size" onclick="viewImage()">
+<p class="sub" id="imgNote" style="margin:4px 0"></p></div>
+</div>
 <label style="margin-top:20px" id="itemsLabel">Books</label>
 <table><thead><tr id="itemsHead"><th style="width:13%">SL no</th><th>Particular</th>
 <th style="width:12%">Qty</th><th style="width:16%">Rate</th><th style="width:18%" class="num">Amount</th><th></th></tr></thead>
@@ -901,7 +928,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 </main></div>
 <div id="printArea"></div>
 <script>
-let INVOICES=[],BOOKS=[],EDIT_ID=null,ME=null,PORTAL=null,HEADER=null;
+let INVOICES=[],BOOKS=[],EDIT_ID=null,ME=null,PORTAL=null,HEADER=null,INV_IMAGE='';
 const $=id=>document.getElementById(id);
 const fmt=n=>Number(n).toLocaleString('en-IN',{maximumFractionDigits:2});
 function msg(t,ok){const m=$('msg');m.textContent=t;m.className='msg '+(ok?'ok':'err');
@@ -1051,10 +1078,40 @@ function calc(){let tq=0,ta=0;[...$('items').rows].forEach(tr=>{
  $('tQty').textContent=fmt(tq);$('tAmt').textContent=fmt(ta);
  $('tWords').textContent=ta?("In words: "+inWords(ta)):"";return{tq,ta};}
 function localDate(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function renderImage(){const has=!!INV_IMAGE;
+ $('imgPrev').style.display=has?'flex':'none';
+ $('btnRemoveImage').style.display=has?'':'none';
+ $('btnAddImage').textContent=has?'Replace image':'Add image';
+ if(has){$('imgPreview').src=INV_IMAGE;
+  $('imgNote').textContent='Attached · '+Math.max(1,Math.round(INV_IMAGE.length*3/4096))+' KB · tap image to view full size. Not printed on the memo.';}}
+function removeImage(){INV_IMAGE='';$('fImage').value='';renderImage();}
+function viewImage(){if(!INV_IMAGE)return;
+ const w=window.open('','_blank');
+ if(w){w.document.write('<title>Invoice image</title><body style="margin:0;background:#111;display:grid;place-items:center;min-height:100vh"><img src="'+INV_IMAGE+'" style="max-width:100%;max-height:100vh"></body>');w.document.close();}}
+async function onImagePick(input){const file=input.files&&input.files[0];input.value='';
+ if(!file)return;
+ if(!file.type.startsWith('image/')){msg('Shudhu image file dewa jabe (JPG/PNG)');return;}
+ try{
+  const bmp=await createImageBitmap(file).catch(()=>null);
+  let w,h,src;
+  if(bmp){w=bmp.width;h=bmp.height;src=bmp;}
+  else{src=await new Promise((res,rej)=>{const im=new Image();
+    im.onload=()=>res(im);im.onerror=rej;im.src=URL.createObjectURL(file);});
+   w=src.naturalWidth;h=src.naturalHeight;}
+  const scale=Math.min(1,1600/Math.max(w,h));
+  const cv=document.createElement('canvas');
+  cv.width=Math.max(1,Math.round(w*scale));cv.height=Math.max(1,Math.round(h*scale));
+  cv.getContext('2d').drawImage(src,0,0,cv.width,cv.height);
+  let data=cv.toDataURL('image/jpeg',0.8);
+  if(data.length*3/4>1500000)data=cv.toDataURL('image/jpeg',0.6);
+  if(data.length*3/4>1500000){msg('Image onek boro — 1.5 MB er niche rakho');return;}
+  INV_IMAGE=data;renderImage();msg('Image attached — Save korle invoice-er sathe save hobe',true);
+ }catch(e){msg('Image pora gelo na — onno image try koro');}}
 function nextMemo(){return INVOICES.length?Math.max(...INVOICES.map(i=>i.memoNo))+1:(HEADER?HEADER.firstMemo:1);}
 function resetForm(){EDIT_ID=null;if($('btnDel'))$('btnDel').style.display='none';
  $('fMemo').value=nextMemo();$('fDate').value=localDate(new Date());
  $('fCell').value=$('fAddr').value='';$('items').innerHTML='';
+ INV_IMAGE='';if($('fImage'))$('fImage').value='';renderImage();
  if(PORTAL==='hulkenstein'){$('fName').value='';$('fName').style.display='';}
  else setCustomer('rokomari','Rokomari');
  addRow();addRow();addRow();calc();}
@@ -1063,7 +1120,7 @@ async function save(print){
   msg('Others select korecho — customer name likho');$('fName').focus();return;}
  const body={portal:PORTAL,memoNo:$('fMemo').value,date:$('fDate').value,
  name:$('fName').value,customerCategory:PORTAL==='qna'?$('fCategory').value:'others',
- cell:$('fCell').value,address:$('fAddr').value,items:readItems()};
+ cell:$('fCell').value,address:$('fAddr').value,items:readItems(),image:PORTAL==='hulkenstein'?INV_IMAGE:''};
  try{const d=EDIT_ID?await api('/api/invoices/'+EDIT_ID,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
    :await api('/api/invoices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   await loadAll();msg('Memo '+d.invoice.memoNo+' saved online',true);
@@ -1079,6 +1136,7 @@ function openInvoice(id){const inv=INVOICES.find(i=>i.id===id);if(!inv)return;
  if(PORTAL==='hulkenstein'){$('fName').value=inv.name;$('fName').style.display='';}
  else setCustomer(categoryOf(inv),inv.name);
  $('fCell').value=inv.cell;$('fAddr').value=inv.address;$('items').innerHTML='';
+ INV_IMAGE=inv.image||'';renderImage();
  inv.items.forEach(addRow);addRow();calc();show('new');}
 function renderOverview(){
  $('greet').textContent='Welcome back, '+ME.username;
@@ -1109,6 +1167,7 @@ function renderOverview(){
  const recent=[...INVOICES].sort((a,b)=>b.memoNo-a.memoNo).slice(0,6);
  $('ovRecent').innerHTML=recent.length?recent.map(i=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="openInvoice('${i.id}')">
   <div><b>Memo ${i.memoNo}</b> · ${esc(i.name)||'—'}<small>${i.date} · ${fmt(i.totalQty)} ${PORTAL==='hulkenstein'?'items':'pcs'}</small></div>
+  ${i.image?`<img class="thumb" src="${i.image}" alt="Invoice image">`:''}
   <div class="amt">৳${fmt(i.total)}</div></div>`).join('')
   :'<p style="color:var(--muted)">No invoices yet. Create the first one from New invoice.</p>';}
 function renderList(){const q=$('search').value.toLowerCase();
@@ -1118,6 +1177,7 @@ function renderList(){const q=$('search').value.toLowerCase();
  $('listBox').innerHTML=rows.length?rows.map(i=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="openInvoice('${i.id}')">
   <div><b>Memo ${i.memoNo}</b> · ${esc(i.name)||'—'}<small>${i.date} · ${fmt(i.totalQty)} ${PORTAL==='hulkenstein'?'items':'pcs'}${i.cell?' · '+esc(i.cell):''}</small>
   <small>Created by ${esc(i.createdBy||'unknown (before history)')}${i.updatedBy?' · edited by '+esc(i.updatedBy):''}</small></div>
+  ${i.image?`<img class="thumb" src="${i.image}" alt="Invoice image">`:''}
   <div class="amt">৳${fmt(i.total)}<small>tap to open</small></div></div>`).join('')
   :'<p style="color:var(--muted)">No invoices found.</p>';}
 async function renderReport(){const f=$('rFrom').value,t=$('rTo').value;
@@ -1299,6 +1359,7 @@ function applyHeader(){document.body.dataset.portal=PORTAL;
   `<option value="${p}"${p===PORTAL?' selected':''}>${names[p]||p}</option>`).join('');
  $('portalSwitch').style.display=ME.portals.length>1?'':'none';
  $('fCategory').style.display=PORTAL==='hulkenstein'?'none':'';
+ $('imgBox').style.display=PORTAL==='hulkenstein'?'':'none';
  $('fNameLabel').textContent=PORTAL==='hulkenstein'?'Name':'Customer';
  if(PORTAL==='hulkenstein'){$('fName').style.display='';
   $('tabReport').textContent='Item report';
@@ -1582,7 +1643,7 @@ class H(BaseHTTPRequestHandler):
                 saved = STORE.add_invoice(inv)
                 try: STORE.add_audit(audit_entry(user, pid, "invoice created",
                     saved["memoNo"], saved["name"], saved["total"],
-                    f"{len(saved['items'])} line(s), {saved['totalQty']} pcs/items"))
+                    f"{len(saved['items'])} line(s), {saved['totalQty']} pcs/items" + (" · image attached" if saved.get("image") else "")))
                 except Exception: pass
                 return self.json(201, {"invoice": saved})
             except Exception as e: return self.json(400, {"error": str(e)})
@@ -1607,6 +1668,10 @@ class H(BaseHTTPRequestHandler):
             if old and old_cat != saved.get("customerCategory"):
                 detail += (f" · Category {CUSTOMER_CATEGORIES.get(old_cat, old_cat)}"
                            f" → {CUSTOMER_CATEGORIES.get(saved['customerCategory'], saved['customerCategory'])}")
+            if old and bool(old.get("image")) != bool(saved.get("image")):
+                detail += " · image " + ("added" if saved.get("image") else "removed")
+            elif old and saved.get("image") and old.get("image") != saved.get("image"):
+                detail += " · image replaced"
             try: STORE.add_audit(audit_entry(user, pid, "invoice edited",
                 saved["memoNo"], saved["name"], saved["total"], detail))
             except Exception: pass
