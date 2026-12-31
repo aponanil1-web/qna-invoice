@@ -272,6 +272,19 @@ class JsonStore:
                 raise ValueError("A book with this exact name already exists")
             data["catalog"].append(entry); return entry
         return self._mutate(fn)
+    def bulk_catalog(self, updates=None, percent=None):
+        def fn(data):
+            n = 0
+            if percent is not None:
+                for c in data["catalog"]:
+                    cover = float(c.get("coverPrice") or c.get("rate") or 0)
+                    c["rate"] = round(cover * percent / 100, 2); n += 1
+            for u in updates or []:
+                for c in data["catalog"]:
+                    if c.get("id") == u["id"]:
+                        c["code"] = u["code"]; c["rate"] = u["rate"]; n += 1
+            return {"updated": n}
+        return self._mutate(fn)
     def delete_catalog(self, cid):
         def fn(data):
             before = len(data["catalog"])
@@ -471,6 +484,16 @@ class PgStore:
         except self.psycopg.errors.UniqueViolation:
             raise ValueError("A book with this exact name already exists")
         return entry
+    def bulk_catalog(self, updates=None, percent=None):
+        n = 0
+        with self.conn() as c, c.cursor() as cur:
+            if percent is not None:
+                cur.execute("UPDATE book_catalog SET rate=round(COALESCE(cover_price,rate)*%s/100,2)", (percent,))
+                n = cur.rowcount
+            for u in updates or []:
+                cur.execute("UPDATE book_catalog SET code=%s, rate=%s WHERE id=%s",
+                            (u["code"], u["rate"], u["id"])); n += cur.rowcount
+        return {"updated": n}
     def delete_catalog(self, cid):
         with self.conn() as c, c.cursor() as cur:
             cur.execute("DELETE FROM book_catalog WHERE id=%s", (cid,))
@@ -551,6 +574,12 @@ background:var(--raised);color:var(--ink);font:inherit;font-weight:500;cursor:po
 .kpi{min-width:0}.kpi b{font-size:22px;display:block;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .kpi span{color:var(--muted);font-size:13px}
 .inv:hover{background:var(--raised)}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) 90px 120px auto;gap:10px;align-items:center;
+padding:12px 4px;border-bottom:1px solid var(--line)}
+.prow b{font-weight:600;overflow-wrap:anywhere}.prow small{color:var(--muted);display:block}
+.prow input{margin:0}.prow .btn{white-space:nowrap}
+@media(max-width:640px){.prow{grid-template-columns:1fr 1fr}
+.prow>div:first-child{grid-column:1/3}.prow .btn{grid-column:1/3}}
 @media(max-width:640px){
  #viewNew table thead{display:none}
  .kpi b{font-size:18px}
@@ -561,15 +590,13 @@ background:var(--raised);color:var(--ink);font:inherit;font-weight:500;cursor:po
  #items td.c7{grid-column:4;grid-row:1}
  #items td.c3{grid-column:1;grid-row:2}
  #items td.c4{grid-column:2;grid-row:2}
- #items td.c5{grid-column:3;grid-row:2}
- #items td.c6{grid-column:2/5;grid-row:3;text-align:right;padding-top:2px}
+ #items td.c6{grid-column:3/5;grid-row:2;text-align:right;align-self:center}
  body[data-portal=hulkenstein] #items tr{grid-template-columns:1fr 1fr 1fr 44px}
  body[data-portal=hulkenstein] #items td.c2{grid-column:1/4;grid-row:1}
  body[data-portal=hulkenstein] #items td.c7{grid-column:4;grid-row:1}
  body[data-portal=hulkenstein] #items td.c3{grid-column:1;grid-row:2}
  body[data-portal=hulkenstein] #items td.c4{grid-column:2;grid-row:2}
- body[data-portal=hulkenstein] #items td.c5{grid-column:3;grid-row:2}
- body[data-portal=hulkenstein] #items td.c6{grid-column:1/5;grid-row:3}
+ body[data-portal=hulkenstein] #items td.c6{grid-column:3/5;grid-row:2;text-align:right}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .totals .big{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -692,12 +719,11 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <label>Address</label><input id="fAddr" autocomplete="off">
 <label style="margin-top:20px" id="itemsLabel">Books</label>
 <table><thead><tr id="itemsHead"><th style="width:13%">SL no</th><th>Particular</th>
-<th style="width:11%">Qty</th><th style="width:14%">Rate</th><th style="width:13%">Discount %</th><th style="width:16%" class="num">Amount</th><th></th></tr></thead>
+<th style="width:12%">Qty</th><th style="width:16%">Rate</th><th style="width:18%" class="num">Amount</th><th></th></tr></thead>
 <tbody id="items"></tbody></table>
 <div class="row"><button class="btn ghost" id="addBtn" onclick="addRow()">+ Add book</button></div>
 <div class="totals">
 <p>Total quantity <b id="tQty">0</b></p>
-<p id="tSubRow" style="display:none">Subtotal ৳<span id="tSub">0</span> · Discount −৳<span id="tDisc">0</span></p>
 <div class="big">Total ৳<span id="tAmt">0</span></div>
 <p id="tWords"></p></div>
 <div class="row">
@@ -723,13 +749,21 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 </section>
 
 <section id="viewBooks" style="display:none">
+<h2 style="font-size:22px;margin:10px 0 4px">Book price list</h2>
+<p class="sub" style="margin:0 0 14px">Invoice price is the price you set here — your trade price, not Rokomari's selling price. Cover price is shown for reference.</p>
+<div class="panel"><h2>Set all prices from cover price</h2>
+<div class="grid"><div><label>Percent of cover price (%)</label>
+<input id="bulkPct" type="number" inputmode="decimal" step="any" min="0" max="100" placeholder="e.g. 60" oninput="bulkPreview()"></div>
+<div><label>Preview</label><p id="bulkPrev" style="margin:12px 0;color:var(--ink2)">Type a percent to preview.</p></div></div>
+<div class="row"><button class="btn green" onclick="applyBulk()">Apply to all books</button></div></div>
 <label>Search books</label><input id="bookSearch" oninput="renderBooks()" autocomplete="off">
 <p class="sub" id="bookCount" style="margin:12px 0"></p>
+<div class="row"><button class="btn green" onclick="saveAllPrices()">Save all changed prices</button></div>
 <div id="bookListBox"></div>
 <label style="margin-top:24px">Book name (exact)</label><input id="bTitle" autocomplete="off">
 <label>Author</label><input id="bAuthor" autocomplete="off">
 <div class="grid"><div><label>SL code (optional)</label><input id="bCode" autocomplete="off"></div>
-<div><label>Rate (cover price)</label><input id="bRate" type="number" inputmode="decimal" step="any"></div></div>
+<div><label>Invoice price</label><input id="bRate" type="number" inputmode="decimal" step="any"></div></div>
 <div class="row"><button class="btn green" onclick="saveBook()">Save book</button>
 <button class="btn ghost" id="btnDelBook" style="display:none;color:var(--danger)" onclick="delBook()">Delete book</button>
 <button class="btn ghost" onclick="clearBook()">Clear</button></div>
@@ -824,8 +858,7 @@ function openSug(input,kind,tr){const b=sugBox();
   btn.addEventListener('pointercancel',()=>{start=null;});});}
 function pickSug(x){if(!SUG||!x)return;const tr=SUG.tr;
  tr.querySelector('.c-name').value=x.name;
- tr.querySelector('.c-rate').value=x.rate;
- const de=tr.querySelector('.c-disc');if(de)de.value=x.discount||'';
+ tr.querySelector('.c-rate').value=x.rate;tr.dataset.discount=0;
  const c=tr.querySelector('.c-code');if(c&&x.code)c.value=x.code;
  closeSug();calc();
  const q=tr.querySelector('.c-qty');if(q)q.focus();}
@@ -849,23 +882,24 @@ window.addEventListener('resize',placeSug);
 window.addEventListener('scroll',placeSug,true);
 if(window.visualViewport)visualViewport.addEventListener('resize',placeSug);
 function addRow(it={}){const tr=document.createElement('tr');
+ /* Old lines saved with a discount keep it invisibly so reopening and
+    re-saving an old invoice never changes its total. New lines: 0. */
+ tr.dataset.discount=it.discount||0;
  const hulk=PORTAL==='hulkenstein';
  tr.innerHTML=(hulk?'':`<td class="c1"><input class="c-code" placeholder="SL" aria-label="SL no" value="${esc(it.code||'')}" autocomplete="off"></td>`)+
  `<td class="c2"><input class="c-name" placeholder="${hulk?'Item description':'Book name'}" aria-label="${hulk?'Item description':'Book name'}" value="${esc(it.name||'')}" autocomplete="off"></td>
  <td class="c3"><input class="c-qty num" type="number" inputmode="decimal" placeholder="Qty" aria-label="Quantity" value="${it.qty??''}"></td>
  <td class="c4"><input class="c-rate num" type="number" inputmode="decimal" step="any" placeholder="Rate" aria-label="Rate" value="${it.rate??''}"></td>
- <td class="c5"><input class="c-disc num" type="number" inputmode="decimal" step="any" min="0" max="100" placeholder="Disc %" aria-label="Discount percent" value="${it.discount??''}"></td>
  <td class="amt num c6">0</td><td class="c7"><button class="del" title="Remove line" aria-label="Remove line">×</button></td>`;
  tr.querySelector('.del').onclick=()=>{tr.remove();calc();};
  const codeEl=tr.querySelector('.c-code');
  if(codeEl)codeEl.addEventListener('change',e=>{
    const b=BOOKS.find(x=>x.code===e.target.value.trim());
    if(b){tr.querySelector('.c-name').value=b.name;tr.querySelector('.c-rate').value=b.rate;
-     const de=tr.querySelector('.c-disc');if(de)de.value=b.discount||'';calc();}});
+     tr.dataset.discount=0;calc();}});
  tr.querySelector('.c-name').addEventListener('change',e=>{
    const b=BOOKS.find(x=>x.name.toLowerCase()===e.target.value.trim().toLowerCase());
-   if(b){tr.querySelector('.c-rate').value=b.rate;
-     const de=tr.querySelector('.c-disc');if(de)de.value=b.discount||'';
+   if(b){tr.querySelector('.c-rate').value=b.rate;tr.dataset.discount=0;
      if(codeEl&&b.code)codeEl.value=b.code;calc();}});
  tr.querySelectorAll('input').forEach(i=>i.addEventListener('input',calc));
  attachSug(tr.querySelector('.c-name'),'name',tr);
@@ -875,7 +909,7 @@ function readItems(){return [...$('items').rows].map(tr=>({
  code:(tr.querySelector('.c-code')?.value||'').trim(),name:tr.querySelector('.c-name').value.trim(),
  qty:parseFloat(tr.querySelector('.c-qty').value)||0,
  rate:parseFloat(tr.querySelector('.c-rate').value)||0,
- discount:parseFloat(tr.querySelector('.c-disc')?.value)||0})).filter(i=>i.name||i.qty);}
+ discount:parseFloat(tr.dataset.discount)||0})).filter(i=>i.name||i.qty);}
 const ONES="zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
 const TENS=["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"];
 function words(n){n=Math.floor(n);if(n<20)return ONES[n];
@@ -885,17 +919,14 @@ function words(n){n=Math.floor(n);if(n<20)return ONES[n];
   if(n>=d)return words(Math.floor(n/d))+" "+s+(n%d?" "+words(n%d):"");return""+n;}
 function inWords(a){const t=Math.floor(a),p=Math.round((a-t)*100);
  return words(t)[0].toUpperCase()+words(t).slice(1)+" taka"+(p?" and "+words(p)+" paisa":"")+" only";}
-function calc(){let tq=0,ta=0,sub=0;[...$('items').rows].forEach(tr=>{
+function calc(){let tq=0,ta=0;[...$('items').rows].forEach(tr=>{
  const q=parseFloat(tr.querySelector('.c-qty').value)||0,
        r=parseFloat(tr.querySelector('.c-rate').value)||0,
-       d=Math.min(100,Math.max(0,parseFloat(tr.querySelector('.c-disc')?.value)||0));
+       d=Math.min(100,Math.max(0,parseFloat(tr.dataset.discount)||0));
  const amt=Math.round(q*r*(1-d/100)*100)/100;
- tr.querySelector('.amt').textContent=fmt(amt);tq+=q;ta+=amt;sub+=q*r;});
+ tr.querySelector('.amt').textContent=fmt(amt);tq+=q;ta+=amt;});
  ta=Math.round(ta*100)/100;
  $('tQty').textContent=fmt(tq);$('tAmt').textContent=fmt(ta);
- const discAmt=Math.round((sub-ta)*100)/100;
- $('tSubRow').style.display=discAmt>0?'':'none';
- $('tSub').textContent=fmt(sub);$('tDisc').textContent=fmt(discAmt);
  $('tWords').textContent=ta?("In words: "+inWords(ta)):"";return{tq,ta};}
 function localDate(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 function nextMemo(){return INVOICES.length?Math.max(...INVOICES.map(i=>i.memoNo))+1:(HEADER?HEADER.firstMemo:1);}
@@ -964,9 +995,8 @@ function printInvoice(inv){
   const rows=inv.items.map((i,ix)=>`<tr><td class="ctr">${ix+1}</td>
    <td>${esc(i.name)}</td>
    <td class="ctr">${fmt(i.qty)}</td><td class="num">${fmt(i.rate)}</td>
-   <td class="ctr">${i.discount?fmt(i.discount)+'%':'—'}</td>
    <td class="num">${fmt(i.amount)}</td></tr>`).join('');
-  const pad='<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>'
+  const pad='<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td></tr>'
    .repeat(Math.max(0,12-inv.items.length));
   $('printArea').innerHTML=`<div class="h-memo"><div class="h-bar"></div>
   <div class="h-top"><img src="/logo/hulkenstein.png" alt="Hulkenstein">
@@ -976,9 +1006,8 @@ function printInvoice(inv){
   <div class="h-rule"></div>
   <div class="h-line"><b>Name:</b><span>${esc(inv.name)}${inv.cell?' &nbsp;·&nbsp; Cell: '+esc(inv.cell):''}</span></div>
   <div class="h-line"><b>Address:</b><span>${esc(inv.address)}</span></div>
-  <table><thead><tr><th style="width:8%">SL</th><th style="width:37%">DESCRIPTION</th>
+  <table><thead><tr><th style="width:8%">SL</th><th style="width:48%">DESCRIPTION</th>
   <th style="width:12%">QTY</th><th style="width:14%">RATE</th>
-  <th style="width:11%">DISC %</th>
   <th style="width:18%">AMOUNT</th></tr></thead><tbody>${rows}${pad}</tbody></table>
   <div class="h-total"><div class="h-words"><b>In words:</b><span>${esc(inv.inWords)}</span></div>
   <div class="h-box"><div>TOTAL</div><div>${fmt(inv.total)}<small>${fmt(inv.totalQty)} items</small></div></div></div>
@@ -997,12 +1026,11 @@ function printInvoice(inv){
  <div class="p-cust"><b>Name:</b> ${esc(inv.name)}${inv.cell?' &nbsp; <b>Cell:</b> '+esc(inv.cell):''}
  ${inv.address?'<br><b>Address:</b> '+esc(inv.address):''}</div>
  <table><thead><tr><th>SL No</th><th>Particular</th><th class="num">Quantity</th>
- <th class="num">Rate</th><th class="num">Discount %</th><th class="num">Amount</th></tr></thead><tbody>
+ <th class="num">Rate</th><th class="num">Amount</th></tr></thead><tbody>
  ${inv.items.map(i=>`<tr><td>${esc(i.code)}</td><td>${esc(i.name)}</td>
  <td class="num">${fmt(i.qty)}</td><td class="num">${fmt(i.rate)}</td>
- <td class="num">${i.discount?fmt(i.discount)+'%':'—'}</td>
  <td class="num">${fmt(i.amount)}</td></tr>`).join('')}
- <tr><td colspan="2"><b>Total</b></td><td class="num"><b>${fmt(inv.totalQty)}</b></td><td></td><td></td>
+ <tr><td colspan="2"><b>Total</b></td><td class="num"><b>${fmt(inv.totalQty)}</b></td><td></td>
  <td class="num"><b>${fmt(inv.total)}</b></td></tr></tbody></table>
  <p class="p-words">In words: ${esc(inv.inWords)}</p>
  <div class="p-sign"><span>Customer signature</span><span>${esc(HEADER.sign)}</span></div>`;
@@ -1011,12 +1039,44 @@ function switchTo(p){if(p&&p!==PORTAL)location.href='/login?portal='+p;}
 let CATALOG=[],EDIT_BOOK=null;
 async function renderBooks(){const d=await api('/api/catalog');CATALOG=d.catalog;
  const q=($('bookSearch').value||'').toLowerCase();
- const rows=CATALOG.filter(b=>!q||b.title.toLowerCase().includes(q)||(b.author||'').toLowerCase().includes(q));
- $('bookCount').textContent=CATALOG.length+' books in catalog · rate = cover price, edit per invoice if needed';
- $('bookListBox').innerHTML=rows.length?rows.map(b=>`<div class="inv" tabindex="0" role="button" onkeydown="if(event.key==='Enter')this.click()" onclick="editBook('${b.id}')">
- <div><b>${esc(b.title)}</b><small>${esc(b.author||'')}${b.code?' · SL '+esc(b.code):''}</small></div>
- <div class="amt">৳${fmt(b.rate)}<small>tap to edit</small></div></div>`).join('')
- :'<p style="color:var(--muted)">No books found.</p>';}
+ const rows=CATALOG.filter(b=>!q||b.title.toLowerCase().includes(q)||(b.author||'').toLowerCase().includes(q)||(b.code||'').toLowerCase().includes(q));
+ $('bookCount').textContent=CATALOG.length+' books · invoice price = your price below · cover price shown for reference';
+ $('bookListBox').innerHTML=rows.length?rows.map(b=>`<div class="prow" data-id="${b.id}">
+ <div><b>${esc(b.title)}</b><small>${esc(b.author||'')} · cover ৳${fmt(b.coverPrice)}</small></div>
+ <input class="p-code" value="${esc(b.code||'')}" placeholder="SL code" aria-label="SL code" autocomplete="off">
+ <input class="p-rate num" type="number" inputmode="decimal" step="any" min="0" value="${b.rate}" aria-label="Invoice price">
+ <button class="btn ghost" onclick="savePriceRow(this)">Save</button></div>`).join('')
+ :'<p style="color:var(--muted)">No books found.</p>';
+ $('bookListBox').querySelectorAll('.prow b').forEach(el=>el.onclick=()=>{
+  editBook(el.closest('.prow').dataset.id);});
+ bulkPreview();}
+function priceRowData(row){return{id:row.dataset.id,
+ code:row.querySelector('.p-code').value.trim(),
+ rate:parseFloat(row.querySelector('.p-rate').value)||0};}
+async function savePriceRow(btn){const row=btn.closest('.prow');
+ try{await api('/api/catalog/bulk',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({updates:[priceRowData(row)]})});
+  msg('Price saved',true);await loadAll();renderBooks();}catch(e){msg(e.message);}}
+async function saveAllPrices(){const updates=[];
+ document.querySelectorAll('#bookListBox .prow').forEach(row=>{
+  const b=CATALOG.find(x=>x.id===row.dataset.id);const u=priceRowData(row);
+  if(b&&(u.rate!==b.rate||u.code!==(b.code||'')))updates.push(u);});
+ if(!updates.length){msg('No price changes to save',true);return;}
+ try{const d=await api('/api/catalog/bulk',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({updates})});
+  msg(d.updated+' price(s) saved',true);await loadAll();renderBooks();}catch(e){msg(e.message);}}
+function bulkPreview(){const el=$('bulkPrev');if(!el)return;
+ const pct=parseFloat($('bulkPct').value);
+ if(!CATALOG.length||isNaN(pct)){el.textContent='Type a percent to preview.';return;}
+ const ex=CATALOG[0];
+ el.textContent=CATALOG.length+' books at '+pct+'% of cover. Example: '+ex.title+
+  ' cover ৳'+fmt(ex.coverPrice)+' → ৳'+fmt(Math.round(ex.coverPrice*pct)/100)+'.';}
+async function applyBulk(){const pct=parseFloat($('bulkPct').value);
+ if(isNaN(pct)||pct<0||pct>100){msg('Percent must be between 0 and 100');return;}
+ if(!confirm('Set all '+CATALOG.length+' book prices to '+pct+'% of cover price?'))return;
+ try{const d=await api('/api/catalog/bulk',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({percent:pct})});
+  msg(d.updated+' book prices updated',true);await loadAll();renderBooks();}catch(e){msg(e.message);}}
 function editBook(id){const b=CATALOG.find(x=>x.id===id);if(!b)return;EDIT_BOOK=b;
  $('bTitle').value=b.title;$('bAuthor').value=b.author||'';$('bCode').value=b.code||'';
  $('bRate').value=b.rate;$('btnDelBook').style.display='';window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'});}
@@ -1081,7 +1141,7 @@ function applyHeader(){document.body.dataset.portal=PORTAL;
   $('ovChartNote').textContent='No purchases in the last 14 days.';
   $('itemsLabel').textContent='Items';
   $('addBtn').textContent='+ Add item';
-  $('itemsHead').innerHTML='<th>Description</th><th style="width:12%">Qty</th><th style="width:15%">Rate</th><th style="width:14%">Discount %</th><th style="width:17%" class="num">Amount</th><th></th>';
+  $('itemsHead').innerHTML='<th>Description</th><th style="width:12%">Qty</th><th style="width:16%">Rate</th><th style="width:18%" class="num">Amount</th><th></th>';
  }}
 (async()=>{try{ME=await api('/api/me');PORTAL=ME.portal;HEADER=ME.header;
  if(ME.role==='admin'){$('tabUsers').style.display='';$('tabSettings').style.display='';
@@ -1216,24 +1276,18 @@ class H(BaseHTTPRequestHandler):
             invs = STORE.invoices(portal)
             if u.path == "/api/invoices":
                 books = {}
-                last_disc = {}
-                for inv in sorted(invs, key=lambda i: i["memoNo"]):
-                    for it in inv["items"]:
-                        last_disc[norm_title(it["name"])] = it.get("discount", 0)
                 if portal == "qna":
                     for c in STORE.catalog():
                         books[norm_title(c["title"])] = {
                             "code": c.get("code", ""), "name": c["title"],
                             "rate": c["rate"], "author": c.get("author", ""),
-                            "discount": last_disc.get(norm_title(c["title"]), 0),
                             "catalogId": c.get("id", "")}
                 for inv in sorted(invs, key=lambda i: i["memoNo"]):
                     for it in inv["items"]:
                         if norm_title(it["name"]) not in books:
                             books[norm_title(it["name"])] = {
                                 "code": it["code"], "name": it["name"],
-                                "rate": it["rate"],
-                                "discount": it.get("discount", 0)}
+                                "rate": it["rate"]}
                 return self.json(200, {"invoices": invs, "portal": portal,
                     "books": sorted(books.values(), key=lambda b: (b["code"], b["name"]))})
             frm = q.get("from", [""])[0]; to = q.get("to", [""])[0]
@@ -1293,6 +1347,18 @@ class H(BaseHTTPRequestHandler):
             fields = {k: str(body.get(k, "")).strip()
                       for k in ("title", "address", "cell", "email", "web", "sign")}
             return self.json(200, {"portal": STORE.set_portal(pid, fields)})
+        if u.path == "/api/catalog/bulk":
+            if user["role"] != "admin": return self.json(403, {"error": "admin only"})
+            try:
+                if body.get("percent") is not None:
+                    pct = float(body["percent"])
+                    if pct < 0 or pct > 100: raise ValueError("Percent must be 0-100")
+                    return self.json(200, STORE.bulk_catalog(percent=pct))
+                updates = [{"id": str(x["id"]), "code": str(x.get("code", "")).strip(),
+                            "rate": float(x["rate"])} for x in body.get("updates", [])]
+                if any(x["rate"] < 0 for x in updates): raise ValueError("Price cannot be negative")
+                return self.json(200, STORE.bulk_catalog(updates=updates))
+            except Exception as e: return self.json(400, {"error": str(e)})
         if u.path == "/api/catalog":
             if user["role"] != "admin": return self.json(403, {"error": "admin only"})
             title = str(body.get("title", "")).strip()
