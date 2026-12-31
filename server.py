@@ -81,6 +81,13 @@ def in_words(amount):
     s = words(taka).capitalize() + " taka"
     if paisa: s += " and " + words(paisa) + " paisa"
     return s + " only"
+CUSTOMER_CATEGORIES = {"rokomari": "Rokomari", "nupur": "Nupur Book Center",
+                       "others": "Others"}
+def infer_category(name):
+    n = str(name or "").strip().lower()
+    if "onnorokom" in n or "rokomari" in n: return "rokomari"
+    if "nupur" in n: return "nupur"
+    return "others"
 def clean_invoice(raw, portal, existing_id=None):
     items = []
     for it in raw.get("items", []):
@@ -96,9 +103,21 @@ def clean_invoice(raw, portal, existing_id=None):
     if not items: raise ValueError("Add at least one book line" if portal=="qna" else "Add at least one item line")
     total_qty = sum(i["qty"] for i in items)
     total = round(sum(i["amount"] for i in items), 2)
+    name = str(raw.get("name", "")).strip()
+    category = str(raw.get("customerCategory") or raw.get("category") or "").strip().lower()
+    if category not in CUSTOMER_CATEGORIES:
+        category = infer_category(name)
+    if portal == "qna":
+        if category in ("rokomari", "nupur") and not name:
+            name = CUSTOMER_CATEGORIES[category]
+        if category == "others" and not name:
+            raise ValueError("Type the customer name for Others")
+    else:
+        category = "others"
     return {"id": existing_id or uuid.uuid4().hex[:12], "portal": portal,
             "memoNo": int(raw["memoNo"]), "date": str(raw["date"]),
-            "name": str(raw.get("name", "")).strip(), "cell": str(raw.get("cell", "")).strip(),
+            "name": name, "customerCategory": category,
+            "cell": str(raw.get("cell", "")).strip(),
             "address": str(raw.get("address", "")).strip(), "items": items,
             "totalQty": total_qty, "total": total, "inWords": in_words(total)}
 def audit_entry(user, portal, action, memo_no="", customer="", total="", detail=""):
@@ -186,7 +205,10 @@ def migrate_json(data):
     data.setdefault("users", [])
     data.setdefault("catalog", [])
     data.setdefault("audit", [])
-    for inv in data.get("invoices", []): inv.setdefault("portal", "qna")
+    for inv in data.get("invoices", []):
+        inv.setdefault("portal", "qna")
+        if inv.get("customerCategory") not in CUSTOMER_CATEGORIES:
+            inv["customerCategory"] = infer_category(inv.get("name", ""))
     return data
 class JsonStore:
     kind = "json"
@@ -339,6 +361,11 @@ class PgStore:
               ADD COLUMN IF NOT EXISTS discount NUMERIC NOT NULL DEFAULT 0""")
             cur.execute("ALTER TABLE portal_invoices ADD COLUMN IF NOT EXISTS created_by TEXT DEFAULT ''")
             cur.execute("ALTER TABLE portal_invoices ADD COLUMN IF NOT EXISTS updated_by TEXT DEFAULT ''")
+            cur.execute("ALTER TABLE portal_invoices ADD COLUMN IF NOT EXISTS customer_category TEXT DEFAULT 'others'")
+            cur.execute("""UPDATE portal_invoices SET customer_category='rokomari'
+              WHERE portal_id='qna' AND (lower(name) LIKE '%onnorokom%' OR lower(name) LIKE '%rokomari%')""")
+            cur.execute("""UPDATE portal_invoices SET customer_category='nupur'
+              WHERE portal_id='qna' AND lower(name) LIKE '%nupur%'""")
             cur.execute("""CREATE TABLE IF NOT EXISTS audit_log(
               id TEXT PRIMARY KEY, ts TIMESTAMPTZ NOT NULL DEFAULT now(),
               username TEXT, role TEXT, portal TEXT, action TEXT, memo_no TEXT,
@@ -388,11 +415,12 @@ class PgStore:
             self._insert(cur, inv)
         return True
     def _insert(self, cur, inv):
-        cur.execute("""INSERT INTO portal_invoices(id,portal_id,memo_no,date,name,cell,address,total_qty,total,created_by,updated_by)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        cur.execute("""INSERT INTO portal_invoices(id,portal_id,memo_no,date,name,cell,address,total_qty,total,created_by,updated_by,customer_category)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                     (inv["id"], inv["portal"], inv["memoNo"], inv["date"], inv["name"],
                      inv["cell"], inv["address"], inv["totalQty"], inv["total"],
-                     inv.get("createdBy", ""), inv.get("updatedBy", "")))
+                     inv.get("createdBy", ""), inv.get("updatedBy", ""),
+                     inv.get("customerCategory", "others")))
         for it in inv["items"]:
             cur.execute("""INSERT INTO portal_invoice_items(invoice_id,code,name,qty,rate,amount,discount)
                            VALUES (%s,%s,%s,%s,%s,%s,%s)""",
@@ -443,7 +471,8 @@ class PgStore:
     def invoices(self, portal):
         with self.conn() as c, c.cursor() as cur:
             cur.execute("""SELECT id,memo_no,date,name,cell,address,total_qty,total,
-                           COALESCE(created_by,''),COALESCE(updated_by,'')
+                           COALESCE(created_by,''),COALESCE(updated_by,''),
+                           COALESCE(customer_category,'others')
                            FROM portal_invoices WHERE portal_id=%s ORDER BY memo_no""", (portal,))
             out = []
             for r in cur.fetchall():
@@ -456,6 +485,7 @@ class PgStore:
                             "name": r[3] or "", "cell": r[4] or "", "address": r[5] or "",
                             "items": items, "totalQty": float(r[6]), "total": float(r[7]),
                             "createdBy": r[8], "updatedBy": r[9],
+                            "customerCategory": r[10] if r[10] in CUSTOMER_CATEGORIES else infer_category(r[3]),
                             "inWords": in_words(float(r[7]))})
             return out
     def add_invoice(self, inv):
@@ -468,11 +498,12 @@ class PgStore:
         try:
             with self.conn() as c, c.cursor() as cur:
                 cur.execute("""UPDATE portal_invoices SET memo_no=%s,date=%s,name=%s,cell=%s,
-                  address=%s,total_qty=%s,total=%s,created_by=%s,updated_by=%s
+                  address=%s,total_qty=%s,total=%s,created_by=%s,updated_by=%s,customer_category=%s
                   WHERE id=%s AND portal_id=%s""",
                   (inv["memoNo"], inv["date"], inv["name"], inv["cell"], inv["address"],
                    inv["totalQty"], inv["total"], inv.get("createdBy", ""),
-                   inv.get("updatedBy", ""), inv["id"], inv["portal"]))
+                   inv.get("updatedBy", ""), inv.get("customerCategory", "others"),
+                   inv["id"], inv["portal"]))
                 if cur.rowcount == 0: raise KeyError("invoice not found")
                 cur.execute("DELETE FROM portal_invoice_items WHERE invoice_id=%s", (inv["id"],))
                 for it in inv["items"]:
@@ -574,6 +605,13 @@ header h1{font-size:19px;margin:12px 0 0;font-weight:600;letter-spacing:.01em}
 header p{margin:2px 0 0;color:var(--ink2);font-size:13.5px;overflow-wrap:anywhere}
 .who a{color:var(--ink2);display:inline-flex;align-items:center;min-height:44px;padding:0 6px}
 select{color:var(--ink)}
+select.field{width:100%;padding:12px;border:1px solid var(--line);border-radius:var(--r);
+background:var(--card);font:inherit;font-size:16px;min-height:48px}
+.splitrow{display:flex;justify-content:space-between;gap:12px;padding:12px 4px;border-bottom:1px solid var(--line)}
+.splitrow:last-child{border-bottom:0}.splitrow b{font-weight:600}
+.splitrow small{color:var(--muted);display:block}
+.splitrow .amt{font-weight:650;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.splitrow.total{border-top:2px solid var(--line);margin-top:4px}
 nav{display:flex;flex-direction:column;gap:2px;margin:18px 18px 0 0}
 .navlabel{font-size:11.5px;color:var(--muted);margin:14px 10px 6px}
 @media(max-width:820px){nav{flex-direction:row;overflow-x:auto;margin:12px 0}.navlabel{display:none}}
@@ -748,6 +786,7 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <div class="kpi"><b id="ovSales">৳0</b><span id="ovSalesLabel">Sales this month</span></div>
 <div class="kpi"><b id="ovCount">0</b><span>Invoices this month</span></div>
 <div class="kpi"><b id="ovPcs">0</b><span id="ovPcsLabel">Pieces this month</span></div></div>
+<div class="panel" id="ovSplitPanel" style="display:none"><h2>Sales by customer — this month</h2><div id="ovSplit"></div></div>
 <div class="panel"><h2 id="ovChartTitle">Last 14 days sales</h2><p class="sub" id="ovChartNote" style="display:none;margin:0">No sales in the last 14 days.</p><div class="chart" id="ovChart"></div>
 <div class="chartx" id="ovChartX"></div></div>
 <div class="panel"><h2>Recent invoices</h2><div id="ovRecent"></div></div>
@@ -757,7 +796,12 @@ footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid 
 <div class="grid">
 <div><label>Memo no</label><input id="fMemo" type="number" inputmode="numeric"></div>
 <div><label>Date</label><input id="fDate" type="date"></div>
-<div><label>Name</label><input id="fName" autocomplete="off"></div>
+<div><label id="fNameLabel">Name</label>
+<select id="fCategory" class="field" onchange="onCategory()" aria-label="Customer category">
+<option value="rokomari">Rokomari</option>
+<option value="nupur">Nupur Book Center</option>
+<option value="others">Others</option></select>
+<input id="fName" autocomplete="off" placeholder="Customer name" style="display:none;margin-top:8px"></div>
 <div><label>Cell</label><input id="fCell" inputmode="tel" autocomplete="off"></div>
 </div>
 <label>Address</label><input id="fAddr" autocomplete="off">
@@ -868,6 +912,26 @@ async function api(path,opt){const r=await fetch(path,opt);
 async function loadAll(){const d=await api('/api/invoices?portal='+PORTAL);INVOICES=d.invoices;BOOKS=d.books;
 }
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+const CAT_LABEL={rokomari:'Rokomari',nupur:'Nupur Book Center',others:'Others'};
+function categoryOf(inv){if(inv.customerCategory&&CAT_LABEL[inv.customerCategory])return inv.customerCategory;
+ const n=(inv.name||'').toLowerCase();
+ if(n.includes('onnorokom')||n.includes('rokomari'))return 'rokomari';
+ if(n.includes('nupur'))return 'nupur';return 'others';}
+let PREV_CAT='rokomari';
+function onCategory(){const cat=$('fCategory').value,nameEl=$('fName');
+ if(PORTAL==='hulkenstein'){nameEl.style.display='';return;}
+ if(cat==='rokomari'){nameEl.style.display='none';
+  if(!/onnorokom|rokomari/i.test(nameEl.value))nameEl.value='Rokomari';}
+ else if(cat==='nupur'){nameEl.style.display='none';
+  if(!/nupur/i.test(nameEl.value))nameEl.value='Nupur Book Center';}
+ else{nameEl.style.display='';
+  if(PREV_CAT!=='others'&&/^(rokomari|onnorokom web service|nupur book center)$/i.test(nameEl.value.trim()))nameEl.value='';
+  nameEl.focus();}
+ PREV_CAT=cat;}
+function setCustomer(cat,name){$('fCategory').value=CAT_LABEL[cat]?cat:'others';
+ $('fName').value=name||'';PREV_CAT=$('fCategory').value;onCategory();
+ /* onCategory may canonicalise; restore exact saved name for rokomari/nupur */
+ if(cat!=='others'&&name)$('fName').value=name;}
 function show(v){closeSug();['overview','new','list','report','books','users','history','settings'].forEach(x=>{
  $('view'+x[0].toUpperCase()+x.slice(1)).style.display=x===v?'':'none';
  $('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===v);});
@@ -990,10 +1054,16 @@ function localDate(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart
 function nextMemo(){return INVOICES.length?Math.max(...INVOICES.map(i=>i.memoNo))+1:(HEADER?HEADER.firstMemo:1);}
 function resetForm(){EDIT_ID=null;if($('btnDel'))$('btnDel').style.display='none';
  $('fMemo').value=nextMemo();$('fDate').value=localDate(new Date());
- $('fName').value=$('fCell').value=$('fAddr').value='';$('items').innerHTML='';
+ $('fCell').value=$('fAddr').value='';$('items').innerHTML='';
+ if(PORTAL==='hulkenstein'){$('fName').value='';$('fName').style.display='';}
+ else setCustomer('rokomari','Rokomari');
  addRow();addRow();addRow();calc();}
-async function save(print){const body={portal:PORTAL,memoNo:$('fMemo').value,date:$('fDate').value,
- name:$('fName').value,cell:$('fCell').value,address:$('fAddr').value,items:readItems()};
+async function save(print){
+ if(PORTAL==='qna'&&$('fCategory').value==='others'&&!$('fName').value.trim()){
+  msg('Others select korecho — customer name likho');$('fName').focus();return;}
+ const body={portal:PORTAL,memoNo:$('fMemo').value,date:$('fDate').value,
+ name:$('fName').value,customerCategory:PORTAL==='qna'?$('fCategory').value:'others',
+ cell:$('fCell').value,address:$('fAddr').value,items:readItems()};
  try{const d=EDIT_ID?await api('/api/invoices/'+EDIT_ID,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
    :await api('/api/invoices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   await loadAll();msg('Memo '+d.invoice.memoNo+' saved online',true);
@@ -1005,7 +1075,9 @@ async function delCurrent(){if(!EDIT_ID)return;
   msg('Invoice deleted',true);resetForm();}catch(e){msg(e.message);}}
 function openInvoice(id){const inv=INVOICES.find(i=>i.id===id);if(!inv)return;
  EDIT_ID=id;if($('btnDel'))$('btnDel').style.display='';
- $('fMemo').value=inv.memoNo;$('fDate').value=inv.date;$('fName').value=inv.name;
+ $('fMemo').value=inv.memoNo;$('fDate').value=inv.date;
+ if(PORTAL==='hulkenstein'){$('fName').value=inv.name;$('fName').style.display='';}
+ else setCustomer(categoryOf(inv),inv.name);
  $('fCell').value=inv.cell;$('fAddr').value=inv.address;$('items').innerHTML='';
  inv.items.forEach(addRow);addRow();calc();show('new');}
 function renderOverview(){
@@ -1016,6 +1088,18 @@ function renderOverview(){
  $('ovSales').textContent='৳'+fmt(month.reduce((a,i)=>a+i.total,0));
  $('ovCount').textContent=month.length;
  $('ovPcs').textContent=fmt(month.reduce((a,i)=>a+i.totalQty,0));
+ if(PORTAL==='qna'){$('ovSplitPanel').style.display='';
+  const split=['rokomari','nupur','others'].map(cat=>{
+   const rows=month.filter(i=>categoryOf(i)===cat);
+   return{cat,count:rows.length,qty:rows.reduce((a,i)=>a+i.totalQty,0),
+    sales:rows.reduce((a,i)=>a+i.total,0)};});
+  $('ovSplit').innerHTML=split.map(x=>`<div class="splitrow"><div><b>${CAT_LABEL[x.cat]} sales</b>
+   <small>${x.count} invoice(s) · ${fmt(x.qty)} pcs</small></div>
+   <div class="amt">৳${fmt(x.sales)}</div></div>`).join('')
+   +`<div class="splitrow total"><div><b>Total sales</b>
+   <small>${month.length} invoice(s) · ${fmt(month.reduce((a,i)=>a+i.totalQty,0))} pcs</small></div>
+   <div class="amt">৳${fmt(month.reduce((a,i)=>a+i.total,0))}</div></div>`;}
+ else $('ovSplitPanel').style.display='none';
  const days=[];for(let k=13;k>=0;k--){const d=new Date(now);d.setDate(now.getDate()-k);
   const key=localDate(d);
   days.push({key,label:d.getDate(),total:INVOICES.filter(i=>i.date===key).reduce((a,i)=>a+i.total,0)});}
@@ -1038,7 +1122,14 @@ function renderList(){const q=$('search').value.toLowerCase();
   :'<p style="color:var(--muted)">No invoices found.</p>';}
 async function renderReport(){const f=$('rFrom').value,t=$('rTo').value;
  const d=await api('/api/report?portal='+PORTAL+'&from='+f+'&to='+t);
- $('reportBox').innerHTML=`<div class="kpis">
+ const splitHtml=PORTAL==='qna'&&d.customers?`<div class="panel"><h2>Sales by customer</h2>
+  ${d.customers.map(c=>`<div class="splitrow"><div><b>${esc(c.label)} sales</b>
+   <small>${c.invoiceCount} invoice(s) · ${fmt(c.totalQty)} pcs</small></div>
+   <div class="amt">৳${fmt(c.totalSales)}</div></div>`).join('')}
+  <div class="splitrow total"><div><b>Total sales</b>
+   <small>${d.invoiceCount} invoice(s) · ${fmt(d.totalQty)} pcs</small></div>
+   <div class="amt">৳${fmt(d.totalSales)}</div></div></div>`:'';
+ $('reportBox').innerHTML=splitHtml+`<div class="kpis">
   <div class="kpi"><b>${d.invoiceCount}</b><span>Invoices</span></div>
   <div class="kpi"><b>${fmt(d.totalQty)}</b><span>${PORTAL==='hulkenstein'?'Items bought':'Pieces sold'}</span></div>
   <div class="kpi"><b>৳${fmt(d.totalSales)}</b><span>${PORTAL==='hulkenstein'?'Total purchases':'Total sales'}</span></div></div>
@@ -1207,7 +1298,9 @@ function applyHeader(){document.body.dataset.portal=PORTAL;
  $('portalSwitch').innerHTML=ME.portals.map(p=>
   `<option value="${p}"${p===PORTAL?' selected':''}>${names[p]||p}</option>`).join('');
  $('portalSwitch').style.display=ME.portals.length>1?'':'none';
- if(PORTAL==='hulkenstein'){
+ $('fCategory').style.display=PORTAL==='hulkenstein'?'none':'';
+ $('fNameLabel').textContent=PORTAL==='hulkenstein'?'Name':'Customer';
+ if(PORTAL==='hulkenstein'){$('fName').style.display='';
   $('tabReport').textContent='Item report';
   $('ovSalesLabel').textContent='Purchases this month';
   $('ovPcsLabel').textContent='Items this month';
@@ -1375,9 +1468,18 @@ class H(BaseHTTPRequestHandler):
                     k = (it["code"], it["name"])
                     a = agg.setdefault(k, {"code": it["code"], "name": it["name"], "qty": 0, "amount": 0})
                     a["qty"] += it["qty"]; a["amount"] = round(a["amount"] + it["amount"], 2)
+            customers = []
+            for cat in ("rokomari", "nupur", "others"):
+                rows = [i for i in sel
+                        if (i.get("customerCategory") or infer_category(i.get("name", ""))) == cat]
+                customers.append({"category": cat, "label": CUSTOMER_CATEGORIES[cat],
+                    "invoiceCount": len(rows),
+                    "totalQty": sum(i["totalQty"] for i in rows),
+                    "totalSales": round(sum(i["total"] for i in rows), 2)})
             return self.json(200, {"invoiceCount": len(sel),
                 "totalQty": sum(i["totalQty"] for i in sel),
                 "totalSales": round(sum(i["total"] for i in sel), 2),
+                "customers": customers,
                 "books": sorted(agg.values(), key=lambda b: -b["qty"])})
         return self.json(404, {"error": "not found"})
     def do_POST(self):
@@ -1500,9 +1602,13 @@ class H(BaseHTTPRequestHandler):
                 inv["createdAt"] = old.get("createdAt", "")
             inv["updatedBy"] = user["username"]
             saved = STORE.update_invoice(inv)
+            detail = f"Total ৳{old['total'] if old else '?'} → ৳{saved['total']}"
+            old_cat = (old.get("customerCategory") or infer_category(old.get("name", ""))) if old else ""
+            if old and old_cat != saved.get("customerCategory"):
+                detail += (f" · Category {CUSTOMER_CATEGORIES.get(old_cat, old_cat)}"
+                           f" → {CUSTOMER_CATEGORIES.get(saved['customerCategory'], saved['customerCategory'])}")
             try: STORE.add_audit(audit_entry(user, pid, "invoice edited",
-                saved["memoNo"], saved["name"], saved["total"],
-                f"Total ৳{old['total'] if old else '?'} → ৳{saved['total']}"))
+                saved["memoNo"], saved["name"], saved["total"], detail))
             except Exception: pass
             return self.json(200, {"invoice": saved})
         except KeyError as e: return self.json(404, {"error": str(e)})
