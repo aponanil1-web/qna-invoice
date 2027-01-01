@@ -94,11 +94,14 @@ def clean_invoice(raw, portal, existing_id=None):
         name = str(it.get("name", "")).strip(); code = str(it.get("code", "")).strip()
         if not name: continue
         raw_qty = it.get("qty")
-        # Blank qty means 1 (Apon entered rates only on Memo 1 and got
-        # a 0 total). An explicit qty must still be greater than 0.
+        # Blank qty or qty 0 means 1 — the rate itself is the amount
+        # (Apon: "rate tai amount dhor"). Only negative/non-numeric
+        # qty is an error; float() raises on non-numeric.
         qty = 1.0 if raw_qty is None or str(raw_qty).strip() == "" else float(raw_qty)
-        if qty <= 0:
-            raise ValueError("Quantity must be greater than 0 for " + name)
+        if qty == 0:
+            qty = 1.0
+        if qty < 0:
+            raise ValueError("Quantity cannot be negative for " + name)
         rate = float(it.get("rate") or 0)
         disc = float(it.get("discount") or 0)
         if disc < 0 or disc > 100:
@@ -1064,9 +1067,9 @@ function readItems(){return [...$('items').rows].map(tr=>{
  const qv=tr.querySelector('.c-qty').value.trim();
  return{
  code:(tr.querySelector('.c-code')?.value||'').trim(),name:tr.querySelector('.c-name').value.trim(),
- /* Blank qty = 1; an explicit 0/negative is sent as-is so save()
-    and the server can reject it with a clear message. */
- qty:qv===''?1:parseFloat(qv),
+ /* Blank qty or 0 = 1, so the rate itself is the amount.
+    Negative/non-numeric is sent as-is for save()/server to reject. */
+ qty:(qv===''||parseFloat(qv)===0)?1:parseFloat(qv),
  rate:parseFloat(tr.querySelector('.c-rate').value)||0,
  discount:parseFloat(tr.dataset.discount)||0};}).filter(i=>i.name);}
 const ONES="zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
@@ -1081,7 +1084,7 @@ function inWords(a){const t=Math.floor(a),p=Math.round((a-t)*100);
 function calc(){let tq=0,ta=0;[...$('items').rows].forEach(tr=>{
  const named=!!tr.querySelector('.c-name').value.trim();
  const qv=tr.querySelector('.c-qty').value.trim();
- const q=!named?0:(qv===''?1:(parseFloat(qv)||0)),
+ const q=!named?0:((qv===''||parseFloat(qv)===0)?1:(parseFloat(qv)||0)),
        r=parseFloat(tr.querySelector('.c-rate').value)||0,
        d=Math.min(100,Math.max(0,parseFloat(tr.dataset.discount)||0));
  const amt=named?Math.round(q*r*(1-d/100)*100)/100:0;
@@ -1128,9 +1131,9 @@ function resetForm(){EDIT_ID=null;if($('btnDel'))$('btnDel').style.display='none
  else setCustomer('rokomari','Rokomari');
  addRow();addRow();addRow();calc();}
 async function save(print){
- const badQty=[...$('items').rows].find(tr=>tr.querySelector('.c-name').value.trim()&&
-  tr.querySelector('.c-qty').value.trim()!==''&&!(parseFloat(tr.querySelector('.c-qty').value)>0));
- if(badQty){msg('Quantity 0 hobe na — qty 1 ba tar beshi dao, na hole khali rakho (1 dhora hobe)');
+ const badQty=[...$('items').rows].find(tr=>{const v=tr.querySelector('.c-qty').value.trim();
+  return tr.querySelector('.c-name').value.trim()&&v!==''&&(isNaN(parseFloat(v))||parseFloat(v)<0);});
+ if(badQty){msg('Quantity negative hobe na — khali ba 0 rakhle 1 dhora hobe, rate tai amount');
   badQty.querySelector('.c-qty').focus();return;}
  if(PORTAL==='qna'&&$('fCategory').value==='others'&&!$('fName').value.trim()){
   msg('Others select korecho — customer name likho');$('fName').focus();return;}
@@ -1220,8 +1223,8 @@ function printInvoice(inv){
  if(PORTAL==='hulkenstein'){
   const rows=inv.items.map((i,ix)=>`<tr><td class="ctr">${ix+1}</td>
    <td>${esc(i.name)}</td>
-   <td class="ctr">${fmt(i.qty)}</td><td class="num">${fmt(i.rate)}</td>
-   <td class="num">${fmt(i.amount)}</td></tr>`).join('');
+   <td class="ctr">${fmt(i.qty>0?i.qty:1)}</td><td class="num">${fmt(i.rate)}</td>
+   <td class="num">${fmt(i.qty>0?i.amount:i.rate)}</td></tr>`).join('');
   const pad='<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td></tr>'
    .repeat(Math.max(0,12-inv.items.length));
   $('printArea').innerHTML=`<div class="h-memo"><div class="h-bar"></div>
@@ -1254,8 +1257,8 @@ function printInvoice(inv){
  <table><thead><tr><th>SL No</th><th>Particular</th><th class="num">Quantity</th>
  <th class="num">Rate</th><th class="num">Amount</th></tr></thead><tbody>
  ${inv.items.map(i=>`<tr><td>${esc(i.code)}</td><td>${esc(i.name)}</td>
- <td class="num">${fmt(i.qty)}</td><td class="num">${fmt(i.rate)}</td>
- <td class="num">${fmt(i.amount)}</td></tr>`).join('')}
+ <td class="num">${fmt(i.qty>0?i.qty:1)}</td><td class="num">${fmt(i.rate)}</td>
+ <td class="num">${fmt(i.qty>0?i.amount:i.rate)}</td></tr>`).join('')}
  <tr><td colspan="2"><b>Total</b></td><td class="num"><b>${fmt(inv.totalQty)}</b></td><td></td>
  <td class="num"><b>${fmt(inv.total)}</b></td></tr></tbody></table>
  <p class="p-words">In words: ${esc(inv.inWords)}</p>
