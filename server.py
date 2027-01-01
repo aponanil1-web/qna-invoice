@@ -91,12 +91,18 @@ def infer_category(name):
 def clean_invoice(raw, portal, existing_id=None):
     items = []
     for it in raw.get("items", []):
-        qty = float(it.get("qty") or 0); rate = float(it.get("rate") or 0)
+        name = str(it.get("name", "")).strip(); code = str(it.get("code", "")).strip()
+        if not name: continue
+        raw_qty = it.get("qty")
+        # Blank qty means 1 (Apon entered rates only on Memo 1 and got
+        # a 0 total). An explicit qty must still be greater than 0.
+        qty = 1.0 if raw_qty is None or str(raw_qty).strip() == "" else float(raw_qty)
+        if qty <= 0:
+            raise ValueError("Quantity must be greater than 0 for " + name)
+        rate = float(it.get("rate") or 0)
         disc = float(it.get("discount") or 0)
         if disc < 0 or disc > 100:
             raise ValueError("Discount must be between 0 and 100 percent")
-        name = str(it.get("name", "")).strip(); code = str(it.get("code", "")).strip()
-        if not name and qty == 0: continue
         items.append({"code": code, "name": name, "qty": qty, "rate": rate,
                       "discount": disc,
                       "amount": round(qty * rate * (1 - disc / 100), 2)})
@@ -1037,7 +1043,7 @@ function addRow(it={}){const tr=document.createElement('tr');
  const hulk=PORTAL==='hulkenstein';
  tr.innerHTML=(hulk?'':`<td class="c1"><input class="c-code" placeholder="SL" aria-label="SL no" value="${esc(it.code||'')}" autocomplete="off"></td>`)+
  `<td class="c2"><input class="c-name" placeholder="${hulk?'Item description':'Book name'}" aria-label="${hulk?'Item description':'Book name'}" value="${esc(it.name||'')}" autocomplete="off"></td>
- <td class="c3"><input class="c-qty num" type="number" inputmode="decimal" placeholder="Qty" aria-label="Quantity" value="${it.qty??''}"></td>
+ <td class="c3"><input class="c-qty num" type="number" inputmode="decimal" min="0" step="any" placeholder="Qty" aria-label="Quantity" value="${it.qty>0?it.qty:1}"></td>
  <td class="c4"><input class="c-rate num" type="number" inputmode="decimal" step="any" placeholder="Rate" aria-label="Rate" value="${it.rate??''}"></td>
  <td class="amt num c6">0</td><td class="c7"><button class="del" title="Remove line" aria-label="Remove line">×</button></td>`;
  tr.querySelector('.del').onclick=()=>{tr.remove();calc();};
@@ -1054,11 +1060,15 @@ function addRow(it={}){const tr=document.createElement('tr');
  attachSug(tr.querySelector('.c-name'),'name',tr);
  attachSug(codeEl,'code',tr);
  $('items').appendChild(tr);calc();}
-function readItems(){return [...$('items').rows].map(tr=>({
+function readItems(){return [...$('items').rows].map(tr=>{
+ const qv=tr.querySelector('.c-qty').value.trim();
+ return{
  code:(tr.querySelector('.c-code')?.value||'').trim(),name:tr.querySelector('.c-name').value.trim(),
- qty:parseFloat(tr.querySelector('.c-qty').value)||0,
+ /* Blank qty = 1; an explicit 0/negative is sent as-is so save()
+    and the server can reject it with a clear message. */
+ qty:qv===''?1:parseFloat(qv),
  rate:parseFloat(tr.querySelector('.c-rate').value)||0,
- discount:parseFloat(tr.dataset.discount)||0})).filter(i=>i.name||i.qty);}
+ discount:parseFloat(tr.dataset.discount)||0};}).filter(i=>i.name);}
 const ONES="zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ");
 const TENS=["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"];
 function words(n){n=Math.floor(n);if(n<20)return ONES[n];
@@ -1069,10 +1079,12 @@ function words(n){n=Math.floor(n);if(n<20)return ONES[n];
 function inWords(a){const t=Math.floor(a),p=Math.round((a-t)*100);
  return words(t)[0].toUpperCase()+words(t).slice(1)+" taka"+(p?" and "+words(p)+" paisa":"")+" only";}
 function calc(){let tq=0,ta=0;[...$('items').rows].forEach(tr=>{
- const q=parseFloat(tr.querySelector('.c-qty').value)||0,
+ const named=!!tr.querySelector('.c-name').value.trim();
+ const qv=tr.querySelector('.c-qty').value.trim();
+ const q=!named?0:(qv===''?1:(parseFloat(qv)||0)),
        r=parseFloat(tr.querySelector('.c-rate').value)||0,
        d=Math.min(100,Math.max(0,parseFloat(tr.dataset.discount)||0));
- const amt=Math.round(q*r*(1-d/100)*100)/100;
+ const amt=named?Math.round(q*r*(1-d/100)*100)/100:0;
  tr.querySelector('.amt').textContent=fmt(amt);tq+=q;ta+=amt;});
  ta=Math.round(ta*100)/100;
  $('tQty').textContent=fmt(tq);$('tAmt').textContent=fmt(ta);
@@ -1116,6 +1128,10 @@ function resetForm(){EDIT_ID=null;if($('btnDel'))$('btnDel').style.display='none
  else setCustomer('rokomari','Rokomari');
  addRow();addRow();addRow();calc();}
 async function save(print){
+ const badQty=[...$('items').rows].find(tr=>tr.querySelector('.c-name').value.trim()&&
+  tr.querySelector('.c-qty').value.trim()!==''&&!(parseFloat(tr.querySelector('.c-qty').value)>0));
+ if(badQty){msg('Quantity 0 hobe na — qty 1 ba tar beshi dao, na hole khali rakho (1 dhora hobe)');
+  badQty.querySelector('.c-qty').focus();return;}
  if(PORTAL==='qna'&&$('fCategory').value==='others'&&!$('fName').value.trim()){
   msg('Others select korecho — customer name likho');$('fName').focus();return;}
  const body={portal:PORTAL,memoNo:$('fMemo').value,date:$('fDate').value,
