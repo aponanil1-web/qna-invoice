@@ -731,56 +731,65 @@ color:var(--ink);font:inherit;font-size:15.5px;text-align:left;cursor:pointer;to
 footer{margin-top:40px;color:var(--muted);font-size:12.5px;border-top:1px solid var(--line);padding-top:12px}
 #printArea{display:none}
 @media print{
+ html,body{background:#fff!important}
  body>*{display:none!important}
  #printArea{display:block!important;color:#000;font:14px/1.5 Georgia,"Times New Roman","Kalpurush",serif}
- @page{size:A4;margin:14mm}
+ @page{size:A4;margin:10mm}
  .p-head{text-align:center;border-bottom:2.5px solid #000;padding-bottom:8px;position:relative}
- .p-head img{height:64px;width:auto;object-fit:contain}
- .p-head h1{font-size:28px;margin:0;letter-spacing:.04em}
+ .p-head img{height:50px;width:auto;object-fit:contain}
+ .p-head h1{font-size:24px;margin:0;letter-spacing:.04em}
  .p-head p{margin:1px 0;font-size:12.5px}
- .p-meta{display:flex;justify-content:space-between;margin:14px 0 4px;font-size:14px}
- .p-cust{margin:6px 0 12px}
+ .p-meta{display:flex;justify-content:space-between;margin:10px 0 2px;font-size:14px}
+ .p-cust{margin:4px 0 8px}
  #printArea table{width:100%;border-collapse:collapse}
  #printArea thead{display:table-header-group}
  #printArea tr{break-inside:avoid}
  .p-sign{break-inside:avoid}
- #printArea th,#printArea td{border:1px solid #444;padding:6px 8px;font-size:13.5px}
+ #printArea th,#printArea td{border:1px solid #444;padding:4px 7px;font-size:13px}
  #printArea .num{text-align:right}
- .p-words{margin-top:14px;font-style:italic}
- .p-sign{display:flex;justify-content:space-between;margin-top:64px;font-size:13px}
+ .p-words{margin-top:10px;font-style:italic}
+ .p-sign{display:flex;justify-content:space-between;margin-top:44px;font-size:13px}
  .p-sign span{border-top:1px solid #000;padding-top:4px;width:200px;text-align:center}
  /* Hulkenstein cash memo (reference design) */
  .h-memo{font:14px/1.45 Arial,Helvetica,"Kalpurush",sans-serif;color:#14301d;
   -webkit-print-color-adjust:exact;print-color-adjust:exact}
  .h-bar{height:7px;background:#12a94b}
- .h-top{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;padding:22px 4px 6px}
- .h-top img{width:158px;height:auto;object-fit:contain}
+ .h-memo{position:relative}
+ .h-wm{position:absolute;left:50%;top:54%;transform:translate(-50%,-50%);
+  width:430px;max-width:72%;opacity:.07;z-index:0;pointer-events:none}
+ .h-memo>*:not(.h-wm){position:relative;z-index:1}
+ #printArea{position:relative}
+ .p-wm{position:absolute;left:50%;top:52%;transform:translate(-50%,-50%);
+  width:440px;max-width:75%;opacity:.06;z-index:0;pointer-events:none}
+ #printArea>*:not(.p-wm){position:relative;z-index:1}
+ .h-top{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;padding:12px 4px 2px}
+ .h-top img{width:108px;height:auto;object-fit:contain}
  .h-title{text-align:right;flex:1}
- .h-title h1{margin:6px 0 14px;font-size:46px;line-height:1;font-weight:800;letter-spacing:.01em;color:#0a6e30}
- .h-md{display:flex;justify-content:flex-end;align-items:baseline;gap:14px;margin:10px 0;font-size:16px}
+ .h-title h1{margin:2px 0 8px;font-size:38px;line-height:1;font-weight:800;letter-spacing:.01em;color:#0a6e30}
+ .h-md{display:flex;justify-content:flex-end;align-items:baseline;gap:14px;margin:6px 0;font-size:14.5px}
  .h-md b{color:#14301d;white-space:nowrap}
- .h-md span{display:inline-block;width:250px;border-bottom:1px solid #7d8a80;text-align:left;padding:0 4px 2px}
- .h-rule{border-top:2.5px solid #12a94b;margin:14px 0 18px}
- .h-line{display:flex;align-items:baseline;gap:16px;margin:16px 0;font-size:16px}
+ .h-md span{display:inline-block;width:220px;border-bottom:1px solid #7d8a80;text-align:left;padding:0 4px 2px}
+ .h-rule{border-top:2.5px solid #12a94b;margin:8px 0 10px}
+ .h-line{display:flex;align-items:baseline;gap:16px;margin:9px 0;font-size:14.5px}
  .h-line b{color:#0a6e30;width:86px;flex:none}
- .h-line span{flex:1;border-bottom:1px solid #7d8a80;padding:0 4px 3px;min-height:20px}
- #printArea .h-memo table{margin-top:20px}
+ .h-line span{flex:1;border-bottom:1px solid #7d8a80;padding:0 4px 2px;min-height:17px}
+ #printArea .h-memo table{margin-top:12px}
  #printArea .h-memo th{background:#0b7a34;color:#fff;border:1px solid #0b7a34;
-  padding:10px 8px;font-size:15px;letter-spacing:.03em;text-align:center}
- #printArea .h-memo td{border:1px solid #9db3a4;padding:7px 9px;font-size:14px;height:24px;vertical-align:middle}
+  padding:7px 8px;font-size:13.5px;letter-spacing:.03em;text-align:center}
+ #printArea .h-memo td{border:1px solid #9db3a4;padding:4px 8px;font-size:13px;height:18px;vertical-align:middle}
  #printArea .h-memo td.ctr{text-align:center}
  .h-total{display:flex;align-items:stretch;gap:22px;margin-top:0}
- .h-words{flex:1;display:flex;align-items:baseline;gap:14px;padding-top:16px;font-size:15px}
+ .h-words{flex:1;display:flex;align-items:baseline;gap:14px;padding-top:10px;font-size:13.5px}
  .h-words b{color:#0a6e30;white-space:nowrap}
  .h-words span{flex:1;border-bottom:1px solid #7d8a80;padding-bottom:3px}
  .h-box{display:flex;width:35%;flex:none;background:#e6f4ea;border:1px solid #9db3a4;border-top:none}
- .h-box div{flex:1;padding:12px 10px;font-size:17px;font-weight:800;color:#0a6e30;text-align:center}
+ .h-box div{flex:1;padding:8px 10px;font-size:15.5px;font-weight:800;color:#0a6e30;text-align:center}
  .h-box div+div{border-left:1px solid #9db3a4;color:#14301d;text-align:right}
  .h-box small{display:block;font-size:11px;font-weight:600;color:#4c6a56}
- .h-sign{display:flex;justify-content:space-between;margin-top:78px}
+ .h-sign{display:flex;justify-content:space-between;margin-top:44px}
  .h-sign span{width:32%;border-top:1px solid #5d7264;padding-top:8px;text-align:center;
-  color:#0a6e30;font-size:15px}
- .h-foot{display:flex;gap:28px;margin:4px 0 16px;font-size:14px}
+  color:#0a6e30;font-size:14px}
+ .h-foot{display:flex;gap:28px;margin:2px 0 10px;font-size:13px}
  .h-foot div{display:flex;align-items:baseline;gap:10px}
  .h-foot div:first-child{flex:none;width:36%}
  .h-foot div:last-child{flex:1}
@@ -1227,7 +1236,7 @@ function printInvoice(inv){
    <td class="num">${fmt(i.qty>0?i.amount:i.rate)}</td></tr>`).join('');
   const pad='<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td></tr>'
    .repeat(Math.max(0,12-inv.items.length));
-  $('printArea').innerHTML=`<div class="h-memo"><div class="h-bar"></div>
+  $('printArea').innerHTML=`<div class="h-memo"><img class="h-wm" src="/logo/hulkenstein.png" alt=""><div class="h-bar"></div>
   <div class="h-top"><img src="/logo/hulkenstein.png" alt="Hulkenstein">
   <div class="h-title"><h1>ORDER MEMO</h1>
   <div class="h-md"><b>Memo No:</b><span>${inv.memoNo}</span></div>
@@ -1240,14 +1249,14 @@ function printInvoice(inv){
   <th style="width:18%">AMOUNT</th></tr></thead><tbody>${rows}${pad}</tbody></table>
   <div class="h-total"><div class="h-words"><b>In words:</b><span>${esc(inv.inWords)}</span></div>
   <div class="h-box"><div>TOTAL</div><div>${fmt(inv.total)}<small>${fmt(inv.totalQty)} items</small></div></div></div>
-  <div class="h-rule" style="border-top:1px solid #7d8a80;margin-top:34px"></div>
+  <div class="h-rule" style="border-top:1px solid #7d8a80;margin-top:18px"></div>
   <div class="h-sign"><span>Receiver's Signature</span><span>Operations Head</span></div>
   <div class="h-rule"></div>
   <div class="h-foot"><div><b>Mobile:</b><span>${esc(HEADER.cell)}</span></div>
   <div><b>Address:</b><span>${esc(HEADER.address)}</span></div></div>
   <div class="h-bar"></div></div>`;
   window.print();return;}
- $('printArea').innerHTML=`<div class="p-head"><img src="/logo/${PORTAL}.png" alt="">
+ $('printArea').innerHTML=`<img class="p-wm" src="/logo/${PORTAL}.png" alt=""><div class="p-head"><img src="/logo/${PORTAL}.png" alt="">
  <h1>${esc(HEADER.title)}</h1>
  <p>${esc(HEADER.address)}</p>
  <p>Cell: ${esc(HEADER.cell)} · Email: ${esc(HEADER.email)} · Web: ${esc(HEADER.web)}</p></div>
