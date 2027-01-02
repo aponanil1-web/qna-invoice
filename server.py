@@ -1229,7 +1229,7 @@ function printInvoice(inv){
    .repeat(Math.max(0,12-inv.items.length));
   $('printArea').innerHTML=`<div class="h-memo"><div class="h-bar"></div>
   <div class="h-top"><img src="/logo/hulkenstein.png" alt="Hulkenstein">
-  <div class="h-title"><h1>CASH MEMO</h1>
+  <div class="h-title"><h1>ORDER MEMO</h1>
   <div class="h-md"><b>Memo No:</b><span>${inv.memoNo}</span></div>
   <div class="h-md"><b>Date:</b><span>${inv.date}</span></div></div></div>
   <div class="h-rule"></div>
