@@ -1241,7 +1241,7 @@ function printInvoice(inv){
   <div class="h-total"><div class="h-words"><b>In words:</b><span>${esc(inv.inWords)}</span></div>
   <div class="h-box"><div>TOTAL</div><div>${fmt(inv.total)}<small>${fmt(inv.totalQty)} items</small></div></div></div>
   <div class="h-rule" style="border-top:1px solid #7d8a80;margin-top:34px"></div>
-  <div class="h-sign"><span>Receiver's Signature</span><span>Seller's Signature</span></div>
+  <div class="h-sign"><span>Receiver's Signature</span><span>Operations Head</span></div>
   <div class="h-rule"></div>
   <div class="h-foot"><div><b>Mobile:</b><span>${esc(HEADER.cell)}</span></div>
   <div><b>Address:</b><span>${esc(HEADER.address)}</span></div></div>
